@@ -148,7 +148,9 @@ def bind_request(request,session):
     if path!="/healthz" and path!="/api/v1/auth/status" and not settings.development_http and request.url.scheme!="https":
         raise AppError("HTTPS_REQUIRED","HTTPS required; localhost HTTP requires explicit development configuration",426)
     auth_session,user,token=resolve_session(request,session)
-    if user is not None:request.state.business_context=context_for(user,auth_session,session)
+    if user is not None:
+        request.state.business_context=context_for(user,auth_session,session)
+        request.state.auth_last_seen=auth_session.last_seen_at
     if path not in PUBLIC and user is None:raise AppError("AUTH_REQUIRED","Authentication required",401)
     if request.method in {"POST","PUT","PATCH","DELETE"}:
         if path in ("/api/v1/auth/setup","/api/v1/auth/login") and token is None:
@@ -163,7 +165,15 @@ def bind_request(request,session):
 def refresh_request(request,session):
     context=getattr(request.state,"business_context",None)
     if context and getattr(context,"principal_type","human")=="human":
-        session.execute(update(AuthSession).where(AuthSession.id==context.session_id,AuthSession.revoked==False).values(last_seen_at=utc_now()))
+        current=now()
+        cutoff=current-timedelta(seconds=5)
+        last_seen=getattr(request.state,"auth_last_seen",None)
+        # Avoid competing for SQLite's write lock during bursts of page reads.
+        if request.method in {"GET","HEAD"} and last_seen and datetime.fromisoformat(last_seen)>cutoff:
+            return
+        threshold=stamp(cutoff if request.method in {"GET","HEAD"} else current)
+        session.execute(update(AuthSession).where(AuthSession.id==context.session_id,AuthSession.revoked==False,
+            AuthSession.last_seen_at<threshold).values(last_seen_at=stamp(current)))
 
 def check_origin(request):
     origin=request.headers.get("origin")

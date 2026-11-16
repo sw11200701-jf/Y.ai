@@ -14,4 +14,4 @@ export function ErrorBanner({ error }: { error?: string | FormattedError }) {
 }
 export function JsonView({ value }: { value: unknown }) { return <pre className="json-view">{JSON.stringify(value, null, 2)}</pre>; }
 export function Artifacts({items,onError,runId}:{items:unknown[];onError:(message:string)=>void;runId?:string}){return <ArtifactFileCards items={items} runId={runId} onError={onError}/>;}
-export function PageTitle({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) { return <div className="page-title"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>; }
+export function PageTitle({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) { return <div className="page-title"><div className="page-title-copy"><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="page-title-actions">{action}</div>}</div>; }

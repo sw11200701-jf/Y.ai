@@ -142,3 +142,36 @@
 
 .node[data-invalid='true'] { border-color: var(--danger, #b5504a); }
 .node[data-invalid='true'] .nodeFoot > span:first-child { color: var(--danger, #b5504a); }
+
+/* Editor hierarchy: project actions, canvas tools and node details. */
+.toolbar {min-height:72px;padding:12px 20px;gap:14px;overflow:visible;z-index:20}
+.workflowTitle input {font-size:17px!important;font-weight:600!important;max-width:460px!important}
+.workflowTitle small {display:block;margin-top:3px}
+.agentTitle {display:none}
+.toolbarActions {gap:8px;align-items:center}
+.moreActions {position:relative}
+.moreActions>summary {cursor:pointer;padding:9px 12px;border-radius:10px;list-style:none;color:var(--text-muted)}
+.moreActions>div {position:absolute;right:0;top:calc(100% + 8px);width:200px;padding:8px;display:grid;gap:4px;background:#fff;border:1px solid var(--studio-line);border-radius:14px;box-shadow:0 12px 32px #35517c24;z-index:40}
+.moreActions>div button {text-align:left;border:0!important}
+.studio .publishButton {background:#3568cf;color:#fff;border-color:#3568cf;min-width:80px;font-weight:600}
+.studio .publishButton:hover:enabled {background:#2858b6}
+.canvas {position:relative;background:#f3f6fb}
+.canvasTools {position:absolute;bottom:16px;left:16px;right:16px;top:auto;z-index:5;width:max-content;max-width:calc(100% - 32px);border:1px solid #ffffffdd;border-radius:14px;padding:6px;box-shadow:0 5px 20px #354d7820;background:#ffffffe6}
+.canvasTools>span {display:none}
+.canvasTools button {font-size:11px!important;padding:7px 9px!important;border-color:transparent!important;background:transparent!important}
+.canvasTools button:hover:enabled {background:#eaf0fc!important}
+.canvas :global(.react-flow__controls) {border-radius:12px;overflow:hidden;box-shadow:0 3px 12px #354d781a}
+.canvas :global(.react-flow__minimap) {bottom:68px;border-radius:14px;overflow:hidden}
+.sidePanel {border-radius:16px;background:#fff}
+.resizableWorkspace {padding:12px;gap:0;background:#f3f6fb;grid-template-columns:var(--library-width) 8px minmax(0,1fr) 8px var(--inspector-width)}
+.splitter {background:transparent}
+.inspectorBody {padding:18px;overflow-x:hidden}
+.inspectorBody h2 {padding-bottom:14px;border-bottom:1px solid var(--studio-line)}
+.inspectorBody .details {margin:10px 0}
+.inspectorBody input,.inspectorBody select,.inspectorBody textarea {min-width:0}
+.tabs {padding:6px;background:#f7f9fc;border-bottom:1px solid var(--studio-line)}
+.tabs button {border-radius:10px;font-size:12px}
+.tabs .activeTab {background:#eaf0fc;color:#355c9d;border-bottom-color:transparent}
+.nodeSaveBar {position:sticky;top:0;z-index:3;background:#fffffff5;backdrop-filter:blur(12px);border-radius:12px;padding:10px;box-shadow:0 3px 12px #354d7810}
+@media(max-width:900px){.toolbar{padding:9px;flex-wrap:wrap}.toolbarActions{margin-left:auto}.resizableWorkspace{padding:6px}.canvasTools{bottom:10px;left:8px;right:8px;max-width:calc(100% - 16px)}}
+@media(prefers-reduced-transparency:reduce){.canvasTools,.nodeSaveBar{background:#fff;backdrop-filter:none}}

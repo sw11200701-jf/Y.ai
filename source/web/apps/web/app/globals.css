@@ -156,3 +156,62 @@ h1,h2,h3,.page-title h1,.panel-heading h2,.agent-card h3,.resource-name strong{c
 
 .ant-btn.ant-btn-primary.ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled){background:var(--primary-surface);border-color:var(--primary-border);color:var(--primary-deep)}
 .ant-btn.ant-btn-primary.ant-btn-color-primary.ant-btn-variant-solid:not(:disabled):not(.ant-btn-disabled):hover{background:var(--primary-hover);border-color:#aac2e8;color:var(--primary-deep)}
+
+/* Frosted navigation surfaces with a lighter raised selection. */
+.data-center-switch .ant-segmented {
+  padding: 5px;
+  border-radius: 18px;
+  border-color: #f9fcff;
+  background: radial-gradient(ellipse at 16% 0%, #ffffffd9, transparent 72%),
+    linear-gradient(135deg, #cfe1ff94, #e5daf48f 65%, #c6d9fa9e);
+  box-shadow: inset 0 1px 2px #fff, inset 0 -1px 2px #7894c232,
+    0 5px 20px #617fb123;
+  backdrop-filter: blur(14px) saturate(145%);
+}
+.data-center-switch .ant-segmented :is(.ant-segmented-item-selected,.ant-segmented-thumb) {
+  border-radius: 13px;
+  background: linear-gradient(155deg,#fff 12%,#f7fbffcf 54%,#dce9ffd9);
+  box-shadow: inset 0 0 0 1px #fff, inset 0 -2px 4px #99b4de35, 0 3px 8px #637eaa35;
+}
+@media (min-width:701px) {
+  .sidebar {width:238px;overflow:hidden}
+  .sidebar .brand,.sidebar .workspace,.sidebar-bottom {flex:none}
+  .sidebar nav {flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior-y:contain;padding:0 3px 5px}
+  .sidebar-bottom {margin-top:6px;display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px 6px;padding:8px 4px 0}
+  .sidebar-bottom p {margin:0;min-width:0;overflow-wrap:anywhere}
+  .sidebar-bottom .sample-link {margin:0}
+  .shell:not(.canvas-shell)>.main {margin-left:266px;width:calc(100% - 266px)}
+}
+@media (min-width:701px) and (max-width:1150px) {
+  .sidebar {width:216px}
+  .shell:not(.canvas-shell)>.main {margin-left:244px;width:calc(100% - 244px)}
+}
+@media (prefers-reduced-transparency:reduce) {
+  .data-center-switch .ant-segmented {background:#edf1f6;backdrop-filter:none}
+  .data-center-switch .ant-segmented :is(.ant-segmented-item-selected,.ant-segmented-thumb) {background:#fff}
+}
+
+/* Let page actions wrap before they can squeeze the heading into a column. */
+.page-title{flex-wrap:wrap;align-items:flex-start;gap:18px 24px}
+.page-title-copy{flex:1 1 320px;min-width:0;max-width:100%}
+.page-title-copy h1{word-break:normal;overflow-wrap:break-word}
+.page-title-actions{flex:0 1 auto;min-width:0;max-width:100%;margin-left:auto;align-self:center}
+.page-title-actions>.ant-space{display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:100%}
+.page-title-actions .ant-space-item{min-width:0;max-width:100%}
+.page-title-actions .ant-btn{max-width:100%;height:auto;min-height:32px;white-space:normal}
+.page-title-actions .ant-btn>span{overflow-wrap:anywhere}
+.shell>.main,.content,.page-transition{min-width:0}
+.service-grid{grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr))}
+.library-breadcrumb{flex-wrap:wrap;min-width:0}
+.library-breadcrumb .subtle{min-width:0;overflow-wrap:anywhere}
+@media(max-width:1100px){
+  .page-title-actions{flex-basis:100%;margin-left:0}
+  .page-title-actions>.ant-space{justify-content:flex-start}
+}
+@media(max-width:700px){
+  .page-title-copy{flex-basis:100%}
+  .page-title{gap:14px}
+  .page-title-actions .ant-space{gap:8px!important}
+}
+
+.page-title,.panel{min-width:0;max-width:100%}

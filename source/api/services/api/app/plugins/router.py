@@ -44,9 +44,9 @@ def catalog(session: Session = Depends(get_session, scope='function'), context: 
 @router.get("/plugins")
 def plugins(page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), q: str = Query("", max_length=200),
             status: str = Query("", pattern="^(|draft|published|archived)$"),
-            connection_id: str = "",
+            connection_id: str = "", include_references: bool = True,
             session: Session = Depends(get_session, scope="function"), context: BusinessContext = Depends(get_context)):
-    return list_plugins(context=context, session=session, page=page, page_size=page_size, q=q, status=status, connection_id=connection_id)
+    return list_plugins(context=context, session=session, page=page, page_size=page_size, q=q, status=status, connection_id=connection_id, include_references=include_references)
 
 
 @router.post("/plugins", status_code=201)

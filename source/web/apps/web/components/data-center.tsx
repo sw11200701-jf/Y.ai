@@ -20,6 +20,8 @@ export default function DataCenter({governance=false,route,onRouteChange}:{gover
   const {message}=App.useApp();const [bases,setBases]=useState<Json[]>([]);const [base,setBase]=useState<Json>();const [documents,setDocuments]=useState<Json[]>([]);const [datasets,setDatasets]=useState<Json[]>([]);const [loading,setLoading]=useState(true);const [busy,setBusy]=useState('');const [error,setError]=useState<string|FormattedError>('');const [search,setSearch]=useState('');const [tab,setTab]=useState(governance?'datasets':'documents');const libraryKey=useRef('');const detailSequence=useRef(0);const viewGeneration=useRef(0);const [libraryBatches,setLibraryBatches]=useState<Json[]>([]);
   const [knowledgeRevision,setKnowledgeRevision]=useState(0);const [create,setCreate]=useState(false);const [form]=Form.useForm();const [datasetOpen,setDatasetOpen]=useState(false);const [datasetForm]=Form.useForm();const [file,setFile]=useState<File>();const [sheet,setSheet]=useState('');const [uploadProfile,setUploadProfile]=useState('portable-slicing-1.0.0');
   const [uploadProfiles,setUploadProfiles]=useState<Json[]>([]);
+  const [uploadFormatError,setFormatError]=useState<FormattedError>();
+  const [formatAttempt,setFormatAttempt]=useState(0);
   const [formatGuidance,setFormatGuidance]=useState<Record<string,string>>({});
   const [formatRoutes,setFormatRoutes]=useState<Record<string,string>>({});
   const uploadContract=uploadProfiles.find(profile=>profile.profile===uploadProfile);
@@ -28,12 +30,28 @@ export default function DataCenter({governance=false,route,onRouteChange}:{gover
   const extension=(name:string)=>name.slice(Math.max(0,name.lastIndexOf('.'))).toLowerCase();
   const [resource,setResource]=useState<Json>();const [kind,setKind]=useState<'documents'|'datasets'>('documents');const [versions,setVersions]=useState<Json[]>([]);const [batch,setBatch]=useState<Json>();const [searchText,setSearchText]=useState('');const [searchResult,setSearchResult]=useState<Json>();const [access,setAccess]=useState<Json>();const [grants,setGrants]=useState<Json[]>([]);const [cascade,setCascade]=useState(false);const [corrections,setCorrections]=useState<Json[]>([]);const [chunkEdits,setChunkEdits]=useState<Record<string,string>>({});
   async function act(key:string,fn:()=>Promise<void>){setBusy(key);setError('');try{await fn();}catch(e){setError(formatError(e));}finally{setBusy('');}}
-  async function load(){setLoading(true);try{setBases(await list('/knowledge-bases'));}finally{if(!libraryKey.current)setLoading(false);}}
-  useEffect(()=>{void act('load',async()=>{await load();const capability=await request('/knowledge/capabilities');const profiles=capability.upload_profiles||[];
-    setUploadProfiles(profiles);
-    setFormatGuidance(capability.format_guidance||{});
-    setFormatRoutes(capability.format_routes||{});
-    setUploadProfile(current=>profiles.some((p:Json)=>p.profile===current)?current:profiles[0]?.profile||current);});},[]);
+  async function load(signal?:AbortSignal){setLoading(true);try{setBases(await list('/knowledge-bases',{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)}));}finally{if(!signal?.aborted&&!libraryKey.current)setLoading(false);}}
+  useEffect(()=>{
+    const controller=new AbortController();
+    void load(controller.signal).catch(e=>{if(!controller.signal.aborted)setError(formatError(e));});
+    return()=>controller.abort();
+  },[]);
+  const needsFormats=!!base&&tab==='documents'&&!uploadProfiles.length;
+  useEffect(()=>{
+    if(!needsFormats)return;
+    const controller=new AbortController();
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(15000)]);
+    setFormatError(undefined);
+    void request('/knowledge/capabilities',{signal}).then(capability=>{
+      if(controller.signal.aborted)return;
+      const profiles=capability.upload_profiles||[];
+      setUploadProfiles(profiles);
+      setFormatGuidance(capability.format_guidance||{});
+      setFormatRoutes(capability.format_routes||{});
+      setUploadProfile(current=>profiles.some((p:Json)=>p.profile===current)?current:profiles[0]?.profile||current);
+    }).catch(e=>{if(!controller.signal.aborted)setFormatError(formatError(e));});
+    return()=>controller.abort();
+  },[needsFormats,formatAttempt]);
   useEffect(()=>{if(route?.resource){if(libraryKey.current!==route.resource)void act('open',()=>open(route.resource!));}else if(libraryKey.current){libraryKey.current='';clearLibraryState();setBase(undefined);setLoading(false);}setTab(['documents','search','access'].includes(route?.tab||'')?route!.tab!:'documents');},[route?.resource,route?.tab]);
   function navigateLibrary(id?:string,nextTab='documents'){if(onRouteChange)onRouteChange({section:'knowledge',resource:id,tab:id?nextTab:undefined});else if(id)void act('open',()=>open(id));}
   function clearLibraryState(){detailSequence.current++;viewGeneration.current++;setDocuments([]);setDatasets([]);setLibraryBatches([]);setResource(undefined);setVersions([]);setBatch(undefined);setFile(undefined);setSheet('');setSearchResult(undefined);setSearchText('');setAccess(undefined);setGrants([]);setCorrections([]);setChunkEdits({});}
@@ -64,9 +82,9 @@ export default function DataCenter({governance=false,route,onRouteChange}:{gover
     nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
   }
   const chunks=resource?.chunks||resource?.latest_version?.chunks||(Array.isArray(resource?.preview)?resource.preview:resource?.preview?.chunks)||[];
-  return <><PageTitle eyebrow="KNOWLEDGE LIBRARY" title={governance?'导入与治理':dataSectionLabels.knowledge} description={governance?'在所选知识库中检查字段、修订数据并管理真实批次。':'把文档整理成可检索、可追溯的知识。'} action={!base&&<Space><KnowledgeRecycleBin onChanged={load}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>{form.resetFields();setCreate(true);}}>新建知识库</Button></Space>}/><ErrorBanner error={error}/>{error&&<Button onClick={()=>void act('reload',async()=>{if(base)await open(base.id);else await load();})}>重试加载</Button>}
+  return <><PageTitle eyebrow="KNOWLEDGE LIBRARY" title={governance?'导入与治理':dataSectionLabels.knowledge} description={governance?'在所选知识库中检查字段、修订数据并管理真实批次。':'把文档整理成可检索、可追溯的知识。'} action={!base&&<Space><KnowledgeRecycleBin onChanged={load}/><Button type="primary" icon={<PlusOutlined/>} onClick={()=>{form.resetFields();setCreate(true);}}>新建知识库</Button></Space>}/><ErrorBanner error={error}/>{error&&<Button onClick={()=>void act('reload',async()=>{if(route?.resource)await open(route.resource);else await load();})}>重试加载</Button>}
   {loading?<Skeleton active paragraph={{rows:6}}/>:!base?<><div className="catalog-toolbar"><Input prefix={<SearchOutlined/>} aria-label="搜索知识库" placeholder="搜索知识库名称和说明" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="service-grid">{bases.filter(b=>`${b.name} ${b.description}`.includes(search)).map(b=><button className="panel knowledge-card" key={b.id} disabled={b.access?.read===false} title={b.access?.read===false?'仅目录可见，没有读取权限':undefined} onClick={()=>navigateLibrary(b.id)}><span className="resource-icon purple"><BookOutlined/></span><h3>{b.name}</h3><p className="subtle">{b.metadata_only?'仅目录可见':b.description||''}</p><Status value={b.status || 'draft'}/><small className="subtle">{time(b.updated_at||b.created_at)}{(nameCounts.get(String(b.name || '').normalize('NFKC').trim().toLocaleLowerCase('zh-CN')) || 0) > 1 && <> · {String(b.id).slice(-8)}</>}</small></button>)}</div>{!bases.length&&!error&&<section className="panel"><Empty description="创建一个知识库，再上传需要检索问答的文档。"/></section>}</>:<><div className="library-breadcrumb"><Button icon={<ArrowLeftOutlined/>} onClick={()=>{libraryKey.current='';clearLibraryState();setBase(undefined);navigateLibrary();void act('load',load);}}>全部知识库</Button><strong>{base.name}</strong><span className="subtle">{base.description}</span><Space><KnowledgeRecycleBin key={base.id} libraryId={base.id} onChanged={()=>refreshLibrary(base.id)}/><KnowledgeRemove kind="knowledge_base" id={base.id} onRemoved={removedLibrary} onError={setError}/></Space></div><KnowledgeOverview key={`${base.id}:${knowledgeRevision}`} libraryId={base.id}/><Tabs className="knowledge-tabs" activeKey={tab} onChange={value=>{viewGeneration.current++;detailSequence.current++;setResource(undefined);setFile(undefined);setBatch(undefined);setSearchResult(undefined);setTab(value);navigateLibrary(base.id,value);}} items={[
-  {key:'documents',label:'文档',children:<section className="panel"><div className="panel-heading"><h2>库内文档</h2><Tag>上传 → 解析与检查 → 发布</Tag></div><div className="toolbar"><Select aria-label="文档处理方式" value={uploadProfile} disabled={!maintainBase||!uploadProfiles.length}
+  {key:'documents',label:'文档',children:<section className="panel"><div className="panel-heading"><h2>库内文档</h2><Tag>上传 → 解析与检查 → 发布</Tag></div>{uploadFormatError&&<><ErrorBanner error={uploadFormatError}/><Button size="small" onClick={()=>setFormatAttempt(value=>value+1)}>重试读取上传格式</Button></>}<div className="toolbar"><Select aria-label="文档处理方式" value={uploadProfile} disabled={!maintainBase||!uploadProfiles.length}
        options={[...uploadProfiles].sort((a,b)=>Number(a.profile==='legacy')-Number(b.profile==='legacy')).map(p=>({value:p.profile,label:`${p.profile==='legacy'?'兼容上传':'标准上传'} · ${p.max_bytes/1024/1024}MB`}))}
        onChange={value=>{setUploadProfile(value);setFile(undefined);}}/>
      <input key={uploadProfile} aria-label="上传知识文档" disabled={!maintainBase||!uploadContract} type="file"

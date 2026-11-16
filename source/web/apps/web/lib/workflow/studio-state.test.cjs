@@ -242,7 +242,7 @@ test('embedded publication waits for audience confirmation, then saves a changed
   try {
     const input=h.tree.root.findByProps({'aria-label':'工作流名称'});
     await act(async()=>{input.props.onChange({target:{value:'Updated canvas'}});await flush();});
-    await h.click('发布智能体及流程');
+    await h.click('发布');
     assert(!h.calls.some(c=>['save','publish'].includes(c[0])));
     const audience={visibility:'partial',user_ids:['member-a'],role_ids:[],expected_revision:0};
     await act(async()=>{await h.tree.root.findByType('publication-dialog').props.onPublish(audience);});
@@ -263,7 +263,7 @@ test('adding a node to a published independent workflow keeps the audience revis
     await act(async()=>{await h.tree.root.findByType('node-settings-panel').props.onCommit(
       {...workflow,nodes:[...workflow.nodes,extra]},
       {expected_graph_sha256:workflow.graph_sha256,node_id:extra.id,scope_path:[],node:extra});});
-    await h.click('发布工作流');
+    await h.click('发布');
     const dialog=h.tree.root.findByType('publication-dialog');
     assert.equal(dialog.props.value.revision,4);
     await act(async()=>{await dialog.props.onPublish({visibility:'private',user_ids:[],role_ids:[],expected_revision:4});});
@@ -280,14 +280,14 @@ test('output presentation renders text, exact decimal table cells and protected 
 test('unbound Agent draft tests leave its binding and publish capability unchanged', async () => {
   const h = await harness({ embedded: true, unbound: true });
   try {
-    assert.equal(h.buttons('发布智能体及流程')[0].props.disabled, true, 'not publishable before confirmed binding');
+    assert.equal(h.buttons('发布')[0].props.disabled, true, 'not publishable before confirmed binding');
     await h.click('测试输入');
     await act(async () => { h.tree.root.findByType('message-composer').props.onChange({ type: 'text', text: 'new private graph', attachments: [] }); await flush(); });
     await h.click('保存并测试');
     assert.equal(h.calls.filter(c => c[0] === 'save').length, 0); assert.equal(h.calls.filter(c => c[0] === 'bind').length, 0); assert.equal(h.calls.filter(c => c[0] === 'debugRun').length, 1);
     assert.equal(h.pending[0]?.id, 'run-1', 'run polling survives the parent workflowId update');
     await h.complete('run-1', { id: 'run-1', status: 'succeeded', outputs: { text: 'first-linked-run' } });
-    assert(h.content().includes('first-linked-run')); assert.equal(h.buttons('发布智能体及流程')[0].props.disabled, true);
+    assert(h.content().includes('first-linked-run')); assert.equal(h.buttons('发布')[0].props.disabled, true);
   } finally { await h.dispose(); }
 });
 test('panel resize preserves viewport and leaves graph clean; explicit fit remains available', async () => {
@@ -506,7 +506,7 @@ test('UI recheck: failed linked-workflow read offers retry rather than replacing
 test('UI recheck: inspector starts collapsed and selection or explicit settings open it without changing DSL', async () => {
   const h = await harness({ embedded: true });
   try {
-    assert.equal(h.buttons('展开属性区')[0].props['aria-expanded'], false); assert.equal(h.buttons('发布智能体及流程').length, 1);
+    assert.equal(h.buttons('展开属性区')[0].props['aria-expanded'], false); assert.equal(h.buttons('发布').length, 1);
     const flow = () => h.tree.root.findByType('flow-surface'); const before = clone(flow().props.nodes.map(node => node.data.node));
     await act(async () => { flow().props.onNodeClick({}, flow().props.nodes[1]); await flush(); }); assert.equal(h.buttons('收起属性区')[0].props['aria-expanded'], true);
     await act(async () => { flow().props.onPaneClick(); await flush(); }); assert.equal(h.buttons('展开属性区')[0].props['aria-expanded'], false);

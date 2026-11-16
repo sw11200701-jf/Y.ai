@@ -59,7 +59,7 @@ export async function loadFinancialImportBatches(q = ''): Promise<{ items: Finan
 export async function loadResources(): Promise<StudioResources> {
   const identity = identityGuard();
   const names = ['agents', 'plugins', 'connections', 'imports', 'documents'] as const;
-  const values = await Promise.allSettled(names.map(path => path === 'imports' ? loadFinancialImportBatches() : read<{ items: Record<string, any>[] }>(`/${path}${path === 'agents' ? '?page_size=100' : ''}`)));
+  const values = await Promise.allSettled(names.map(path => path === 'imports' ? loadFinancialImportBatches() : read<{ items: Record<string, any>[] }>(`/${path}${path === 'agents' ? '?page_size=100' : path === 'plugins' ? '?page_size=100&include_references=false' : ''}`)));
   const resources: StudioResources = { agents: [], agentVersions: [], models: [], documents: [], plugins: [], versions: [], connections: [], imports: [], warnings: [] };
   const labels = ['智能体', '插件', '连接', '导入批次', '资料'];
   values.forEach((result, i) => { if (result.status === 'fulfilled') resources[names[i]] = result.value.items; else resources.warnings.push(`${labels[i]}读取失败：${errorMessage(result.reason)}`); });

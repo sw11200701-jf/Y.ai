@@ -1,7 +1,7 @@
 // Display names only. Permission keys and independent capabilities stay intact.
 export const menuLabels = {
   workbench: '工作台', agents: 'AI工作室', data: '数据中心',
-  applications:'API接入', plugins: '插件与服务', models: '模型管理', runs: '运行记录', approvals:'待我审批', accounts: '账号与会话', roles: '角色与权限',
+  applications:'API接入', plugins: '插件与服务', models: '模型管理', runs: '运行记录', approvals:'待我审批', accounts: '账号与登录', roles: '角色与权限',
 } as const;
 export const dataSectionLabels = {
   knowledge: `${menuLabels.data} · 知识库`, databases: `${menuLabels.data} · 数据库`,

@@ -210,7 +210,7 @@ def references(plugin_id: str, context: BusinessContext, session: Session) -> li
     return refs
 
 
-def list_plugins(*, context, session, page=1, page_size=20, q="", status="", connection_id=""):
+def list_plugins(*, context, session, page=1, page_size=20, q="", status="", connection_id="", include_references=True):
     if connection_id:
         get_resource(session, "connection", connection_id, context)
     versions = list_resources(session, "plugin_version", context)
@@ -222,7 +222,7 @@ def list_plugins(*, context, session, page=1, page_size=20, q="", status="", con
         items.append({**plugin, "endpoint_count": len(plugin.get("endpoints", [])), "tool_count": len(plugin.get("tools", [])),
                       "status": plugin.get("status", "published" if published else "draft"),
                       "latest_version": max((v["version"] for v in published), default=0),
-                      "reference_count": len(references(plugin["id"], context, session))})
+                      "reference_count": len(references(plugin["id"], context, session)) if include_references else None})
     return paginate(items, page=page, page_size=page_size, q=q, status=status)
 
 
