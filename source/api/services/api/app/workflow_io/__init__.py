@@ -11,6 +11,7 @@ from . import dify
 from .parsing import FileError, bounded, dump, parse, MAX_BYTES
 from .security import diagnostic, sanitize, strip_identity, strip_runtime_context
 from .bindings import CONVERTER_VERSION, slots, replace
+from .migration import attach_migration, migration_canvas, migration_info
 
 FORMATS = {'native-json', 'native-yaml', 'dify-yaml'}
 
@@ -91,19 +92,42 @@ def preview_import(content: bytes, *, filename: str = '') -> dict:
             workflow = source
         else:
             raise FileError('UNKNOWN_FORMAT', '未识别工作流结构；后缀不决定文件语义')
-        if type(workflow) is dict:
+        native_draft = (source.get('format') == 'zhangpu-workflow' and type(workflow) is dict
+                        and isinstance(migration_info(workflow), dict)
+                        and not any(d['severity'] in {'unsupported', 'lossy'} for d in diagnostics))
+        if type(workflow) is dict and not native_draft:
             workflow = strip_identity(workflow, diagnostics)
             _validate(workflow, diagnostics)
-        else:
+        elif type(workflow) is not dict:
             diagnostics.append(diagnostic('unsupported', 'INVALID_WORKFLOW', '$.workflow', '工作流必须是对象'))
         blocked = any(d['severity'] in {'unsupported', 'lossy'} for d in diagnostics)
-        if not blocked:
+        if not blocked and not native_draft:
             bindings.extend(slot for slot, _ in slots(workflow))
             if bindings and result['format'] != 'dify-yaml':
                 diagnostics.append(diagnostic('requires_binding', 'RESOURCE_REBIND', '$.workflow', '文件资源标识不授予权限，须重新选择并验证当前可用资源'))
+        if blocked and result['format'] == 'dify-yaml':
+            draft = migration_canvas(source, workflow, diagnostics)
+        elif native_draft:
+            # Check the original definition before restoring the edited draft graph.
+            draft = None
+            if migration_canvas(migration_info(workflow).get('source'), None, diagnostics):
+                try:
+                    draft = WorkflowDefinition.model_validate(strip_identity(workflow, diagnostics)).model_dump(mode='json')
+                except ValidationError:
+                    pass
+            if draft is None:
+                diagnostics.append(diagnostic('unsupported', 'MIGRATION_DRAFT_INVALID', '$.workflow', '迁移草稿的源定义或当前画布结构无效'))
+                blocked = True
+        else:
+            draft = None
+        if draft is not None:
+            bindings.clear()
+            result.update(workflow=draft, can_confirm=False, can_save_migration=True, pending=None)
+            return result
         result['workflow'] = None if blocked else workflow
         result['can_confirm'] = not blocked and not bindings and not any(d['severity'] == 'requires_binding' for d in diagnostics)
-        # Preserve migration source only in this transient DTO, never persistence.
+        if result['format'] == 'dify-yaml' and workflow and not result['can_confirm'] and source.get('kind') == 'app':
+            result['can_save_migration'] = True
         if result['can_confirm']:
             result['pending'] = None
     except FileError as exc:
@@ -112,6 +136,14 @@ def preview_import(content: bytes, *, filename: str = '') -> dict:
             item.update(line=exc.line, column=exc.column)
         diagnostics.append(item)
     return result
+
+
+def workflow_for_migration(preview):
+    if not preview.get('can_save_migration'):
+        return None
+    if migration_info(preview['workflow']):
+        return preview['workflow']
+    return attach_migration(preview['workflow'], preview['pending'], preview['diagnostics'])
 
 
 def apply_bindings(preview: dict, binding_resolutions: list) -> dict:
@@ -132,6 +164,17 @@ def export_workflow(workflow: dict, *, format: str = 'native-json', target_versi
         if type(workflow) is not dict or format not in FORMATS:
             raise FileError('UNKNOWN_FORMAT', '导出格式或工作流类型无效')
         workflow = strip_identity(sanitize(strip_runtime_context(deepcopy(workflow), diagnostics), diagnostics), diagnostics)
+        if migration_info(workflow):
+            if format == 'dify-yaml':
+                diagnostics.append(diagnostic('unsupported', 'MIGRATION_DRAFT', '$.workflow', '请先解决待适配节点再导出 Dify YAML；当前可下载 Yai 原生迁移草稿'))
+                return result
+            value = dict(format='zhangpu-workflow', schemaVersion='1.0', exportVersion='1.0.0', workflow=workflow)
+            content = dump(value, 'json' if format == 'native-json' else 'yaml')
+            if len(content.encode('utf-8')) > MAX_BYTES:
+                raise FileError('FILE_LIMIT', '导出内容超过2MiB限制')
+            result['content'] = content
+            diagnostics.append(diagnostic('warning', 'MIGRATION_DRAFT', '$', '已保留迁移草稿与原始 Dify 定义，须完成适配后才能运行'))
+            return result
         _validate(workflow, diagnostics)
         if any(d['severity'] in {'unsupported', 'lossy'} for d in diagnostics):
             return result

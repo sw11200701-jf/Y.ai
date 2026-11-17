@@ -77,6 +77,9 @@ def context_for(user,auth_session,session=None):
     return BusinessContext(tenant_id=user.tenant_id,workspace_id=user.workspace_id,operator_id=user.id,actor_id=user.id,role=user.role,role_id=role.id,permissions=permissions,must_change_password=bool(user.must_change_password),session_id=auth_session.id,allowed_entities=json.loads(user.allowed_entities),allowed_origins=allowed_origins,allowed_tool_origins=allowed_origins)
 
 def validate_context(context,session):
+    if getattr(context, "event_authority", False):
+        from app.workflow_events import validate_actor
+        return validate_actor(session, context)
     if getattr(context,"principal_type","human")=="platform":
         from app.platform_api import validate_platform_context
         return validate_platform_context(context,session)

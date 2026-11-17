@@ -10,6 +10,7 @@ from app.db import SessionLocal, Resource, utc_now
 from app.auth_models import RunAuthorization, User, AuthSession
 from app.auth import context_for, validate_context
 from app.errors import AppError
+from app.approval_clock import active_approval_wait, adjust_deadlines
 from app.execution.models import ExecutionRun, ExecutionBlob, ExecutionStep
 from app.execution.contracts import NodeExecution
 from app.execution.effects import current_effect, EffectContext
@@ -43,8 +44,13 @@ def engine_identity(workflow):
     root = Path(__file__).resolve().parents[1]
     paths = [*(root/"execution").glob("*.py"), *(root/"runner"/name for name in ("runtime.py", "graph.py", "variables.py", "registry.py")), root/"agents/langgraph_runtime.py", root/"agents/langchain_adapter.py", root/"agents/model_requirements.py", root/"agents/builtin_chunker.py", root/"agents/document_overview.py", *(root/"knowledge").glob("*.py"),*(root/"knowledge"/"slicing_assets").glob("*.json"),*(root/"knowledge"/"slicing_assets").glob("*.ps1"),root/'agents/document_bindings.py',*(root/'reporting'/name for name in ('document_specs.py','document_renderers.py','document_tools.py','document_artifacts.py','document_nodes.py','completed_documents.py','assets/document-base-v1.pptx')), root/"agents/skill_bindings.py", root/"plugins/skill_service.py", root/"plugins/skill_packages.py", root/'agents/model_adapter.py', root/'agents/reasoning.py', root/'agents/reasoning_profiles.py', root/'agents/model_sse.py', root/'agents/vision.py', root/'agents/nodes.py', root/'agents/messages.py', root/'model_catalog/schemas.py', root/'attachments.py',root/'runner/fields.py',root/'runner/input_defaults.py',root/'user_variables.py']
     build = hashlib.sha256()
+    prefix = root.as_posix() + "/"
     for path in sorted(paths):
-        build.update(path.relative_to(root).as_posix().encode());build.update(path.read_bytes())
+        name = path.as_posix()
+        if not name.startswith(prefix):
+            raise ValueError("Engine identity path is outside the app root")
+        build.update(name[len(prefix):].encode())
+        build.update(path.read_bytes())
     return {"name": "langgraph", "version": "1", "compiler_version": "1", "compiler_sha256": build.hexdigest(), "langgraph_version": version("langgraph"), "langchain_version": version("langchain"), "langchain_core_version": version("langchain-core"), "checkpoint_version": version("langgraph-checkpoint"), "sqlite_saver_version": version("langgraph-checkpoint-sqlite"), "dsl_sha256": digest}
 
 
@@ -61,6 +67,12 @@ def fresh_context(session, run_id):
     if machine is not None:return machine
     auth = session.get(RunAuthorization, run_id, populate_existing=True)
     if auth is None: raise AppError("NOT_FOUND", "运行授权不存在", 404)
+    if auth.session_id and auth.session_id.startswith("event_delivery_"):
+        from app.workflow_events import recover_actor
+        context = recover_actor(session, auth.session_id, run_id)
+        from app.rbac import require_any_permission, RUN_PERMISSIONS
+        require_any_permission(context, session, RUN_PERMISSIONS)
+        return context
     user = session.get(User, auth.user_id, populate_existing=True)
     login = session.get(AuthSession, auth.session_id, populate_existing=True)
     if user is None or login is None: raise AppError("SESSION_REVOKED", "执行用户需重新登录", 401)
@@ -82,7 +94,8 @@ def authorize(session, run_id, context=None, *, execute=True):
             raise AppError("NOT_FOUND", "执行状态不可访问", 404)
     from app.db import get_resource
     run = get_resource(session, "run", run_id, fresh)
-    if run.get("engine") != engine_identity(run["workflow_snapshot"]) or binding.engine_key != engine_key(run["engine"]) or binding.dsl_hash != run["engine"]["dsl_sha256"]:
+    from app.checkpoint_compatibility import matches_engine
+    if not matches_engine(run.get("engine"), engine_identity(run["workflow_snapshot"])) or binding.engine_key != engine_key(run["engine"]) or binding.dsl_hash != run["engine"]["dsl_sha256"]:
         raise AppError("ENGINE_MISMATCH", "执行引擎或流程快照已变化，请新建运行", 409)
     if getattr(fresh,"principal_type","human")=="service":
         from app.machine_auth import assert_run_partition
@@ -171,7 +184,9 @@ def put_blob(session, run_id, state):
 def read_blob(session, run_id, state):
     row = session.get(ExecutionBlob, state.get("state_ref"))
     if row is None or row.run_id != run_id: raise AppError("NOT_FOUND", "检查点状态不可访问", 404)
-    return json.loads(row.payload)
+    snapshot = json.loads(row.payload)
+    clock = active_approval_wait.get()
+    return adjust_deadlines(snapshot, clock[1]) if clock and clock[0] == run_id else snapshot
 
 
 LEASE_SECONDS = 20

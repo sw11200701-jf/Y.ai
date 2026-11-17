@@ -10,11 +10,12 @@ ARRAY = {"type": "array"}
 NODE_SCHEMAS = {
     "document_extractor": {
         "config_schema": obj({"chunk_size": {"type": "integer", "minimum": 200, "maximum": 2000},
-                              "chunk_overlap": {"type": "integer", "minimum": 0, "maximum": 200}}),
+                              "chunk_overlap": {"type": "integer", "minimum": 0, "maximum": 200},
+                              "include_plain_text": {"type": "boolean"}}),
         "input_schema": obj({"file_id": FILE_ID}, ["file_id"]),
         "output_schema": {"type": "object", "required": ["file_id", "chunks", "source_refs", "extraction_method"],
                           "properties": {"file_id": FILE_ID, "chunks": ARRAY, "chunk_count": {"type": "integer"}, "source_refs": ARRAY,
-                                         "extraction_method": {"enum": ["text", "text_layer"]}}},
+                                         "extraction_method": {"enum": ["text", "text_layer"]}, "text": STRING}},
         "status": "supported", "reason": "受控file_id文本提取；PDF按capabilities依赖状态；OCR未实现"},
     "knowledge_retrieval": {
         "config_schema": obj({"top_k": {"type": "integer", "minimum": 1, "maximum": 20}}),

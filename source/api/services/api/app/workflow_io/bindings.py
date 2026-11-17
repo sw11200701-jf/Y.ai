@@ -17,10 +17,12 @@ def slots(workflow):
     """Return (public slot, private list of exact target locators) pairs."""
     result = []
 
-    def add(kind, base, fields, required):
+    def add(kind, base, fields, required, *, vision=False):
         key = 'b_' + hashlib.sha256(json.dumps([kind, base, fields], separators=(',', ':')).encode()).hexdigest()[:20]
         public = dict(key=key, kind=kind, path='$.' + '.'.join(str(p) for p in base),
                       target_fields=list(fields), required_fields=list(required))
+        if vision:
+            public['requires_vision'] = True
         result.append((public, {field: (*base, *suffix) for field, suffix in fields.items()}))
 
     def walk(graph, scope=()):
@@ -28,7 +30,7 @@ def slots(workflow):
             base = (*scope, 'nodes', i)
             typ, config, inputs = node['type'], node.get('config', {}), node.get('inputs', {})
             if typ == 'llm' or typ in {'parameter_extractor', 'question_classifier'} and (config.get('model_config_id') or config.get('mode') == 'model'):
-                add('model', base, {'model_config_id': ('config', 'model_config_id'), 'model_config_version': ('config', 'model_config_version')}, ('model_config_id', 'model_config_version'))
+                add('model', base, {'model_config_id': ('config', 'model_config_id'), 'model_config_version': ('config', 'model_config_version')}, ('model_config_id', 'model_config_version'), vision=config.get('vision_enabled') is True)
             if typ == 'agent':
                 add('agent', base, {'agent_id': ('config', 'agent_id'), 'agent_version_id': ('config', 'agent_version_id')}, ('agent_id', 'agent_version_id'))
             if typ in {'plugin', 'http'} and config.get('binding'):

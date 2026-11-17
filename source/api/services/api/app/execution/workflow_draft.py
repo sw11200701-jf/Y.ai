@@ -99,7 +99,10 @@ def guard_schema_changes(previous,current):
    if item['type'] in ('llm','agent'):
     fmt=item.get('config',{}).get('response_format',{'type':'text'})
     if fmt.get('type')=='text':return {'properties':{'text':{'type':'string'}}}
-    return item.get('output_schema') or fmt.get('schema') or {}
+    schema=item.get('output_schema') or fmt.get('schema') or {}
+    if item['type']=='llm':
+     return {**schema,'properties':{**schema.get('properties',{}),'text':{'type':'string'}}}
+    return schema
    return item.get('output_schema') or {}
   guard(effective_output(n),effective_output(next_node),'nodes.'+identifier+'.',identifier)
   if n['type'] in ('loop','iteration') and isinstance(n.get('config',{}).get('body'),dict) and isinstance(next_node.get('config',{}).get('body'),dict):guard_schema_changes(n['config']['body'],next_node['config']['body'])

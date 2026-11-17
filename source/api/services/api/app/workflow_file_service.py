@@ -40,10 +40,26 @@ def key():
 
 def scope(context): return [context.tenant_id, context.workspace_id, context.operator_id]
 
-def preview(content, filename, session, context):
+def archive_workflow(content, filename, archive_entry):
+    from app.workflow_io.archive import select_workflow
+    from app.workflow_io.parsing import FileError
+    try:
+        return select_workflow(content, filename, archive_entry)
+    except FileError as exc:
+        raise AppError(exc.code, exc.message, 422) from None
+
+
+def preview(content, filename, session, context, *, archive_entry=None):
     gate(session, context)
     from app.workflow_io import preview_import
-    result = preview_import(content, filename=filename)
+    selected, member, choices = archive_workflow(content, filename, archive_entry)
+    if selected is None:
+        result = {'format': 'workflow-zip', 'source_version': None, 'source_hash': hashlib.sha256(content).hexdigest(),
+                  'workflow': None, 'diagnostics': [], 'bindings': [], 'can_confirm': False}
+    else:
+        result = preview_import(selected, filename=member)
+    if choices:
+        result.update(archive_entries=choices, archive_entry=member if selected is not None else None)
     expires = int(time.time()) + 900
     body = dict(scope=scope(context), source_hash=result['source_hash'], converter_version=converter_version(), expires_at=expires)
     encoded = base64.urlsafe_b64encode(json.dumps(body, separators=(',', ':')).encode()).decode()
@@ -132,7 +148,8 @@ def resolve(bindings, selections, session, context):
         resolved.append({'key': slot['key'], 'kind': kind, 'target': target})
     return resolved
 
-def confirm(content, filename, token, source_hash, idempotency_key, selections, name, session, context):
+def confirm(content, filename, token, source_hash, idempotency_key, selections, name, session, context, *,
+            archive_entry=None, save_migration=False):
     # SQLite cannot safely upgrade two deferred SAVEPOINT readers to writers.
     # Reserve its single writer before reading the receipt or checking bindings.
     # Keep this in the caller's transaction; do not commit auth or draft changes.
@@ -146,35 +163,63 @@ def confirm(content, filename, token, source_hash, idempotency_key, selections, 
                     raise AppError('FILE_CONFIRM_BUSY', '其他确认正在保存，请保留当前内容并使用原确认编号重试', 503) from None
                 raise
     from app.execution.node_settings import view
-    gate(session, context); verify_token(token, content, source_hash, context)
+    gate(session, context)
+    content, filename, _ = archive_workflow(content, filename, archive_entry)
+    if content is None:
+        raise AppError('ARCHIVE_ENTRY_REQUIRED', '请选择压缩包中的一份工作流定义', 422)
+    verify_token(token, content, source_hash, context)
     from app import workflow_io
     result = workflow_io.preview_import(content, filename=filename)
-    if result['bindings']:
+    if save_migration:
+        if selections:
+            raise AppError('INVALID_BINDING', '请在迁移草稿中配置资源', 422)
+        draft = workflow_io.workflow_for_migration(result)
+        if draft is None:
+            raise AppError('MIGRATION_DRAFT_UNAVAILABLE', '这个文件不需要或无法创建迁移草稿', 422)
+        result['workflow'] = draft
+    elif result['bindings']:
         resolved = resolve(result['bindings'], selections, session, context)
         apply = getattr(workflow_io, 'apply_bindings', None)
         if apply is None: raise AppError('FILE_BINDING_UNAVAILABLE', '资源转换接点尚未就绪，请保留预览稍后重试', 503)
         bound = apply(result, resolved)
         result = {**result, **bound}
     elif selections: raise AppError('INVALID_BINDING', '文件不接受额外资源选择', 422)
-    if not result.get('can_confirm') or not result.get('workflow'):
+    migration = save_migration
+    if (not result.get('can_confirm') and not migration) or not result.get('workflow'):
         raise AppError('FILE_IMPORT_BLOCKED', '文件仍有未解决的语义或资源问题', 422, details={'diagnostics': result['diagnostics']})
     workflow = WorkflowDefinition.model_validate(result['workflow'])
-    validate_workflow(workflow)
-    def models(nodes):
-        for node in nodes:
+    if not migration:
+        validate_workflow(workflow)
+    def models(nodes, parent='$.workflow'):
+        for index, node in enumerate(nodes):
+            path = f'{parent}.nodes[{index}].config'
             config = node.get('config', {})
             if config.get('model_config_id'):
                 from app.model_catalog.service import resolve_runtime_model
                 from app.agents.model_adapter import effective_parameters
                 model = resolve_runtime_model(config['model_config_id'], context=context, session=session,
                     expected_version=config.get('model_config_version'))
-                effective_parameters(config.get('model_parameters'), model)
-            if isinstance(config.get('body'), dict): models(config['body'].get('nodes', []))
-    models(workflow.model_dump(mode='json')['nodes'])
+                if config.get('vision_enabled'):
+                    from app.agents.vision import profile
+                    profile(model)
+                params = config.get('model_parameters')
+                if result['format'] == 'dify-yaml' and model.model.lower().startswith('deepseek') and isinstance(params, dict):
+                    omitted = sorted(set(params) - set(model.capabilities.get('parameters', [])))
+                    if omitted:
+                        from app.workflow_io.security import diagnostic
+                        config['model_parameters'] = params = {k: v for k, v in params.items() if k not in omitted}
+                        result['diagnostics'].append(diagnostic('warning', 'DIFY_MODEL_PARAMETERS_OMITTED', path + '.model_parameters',
+                            '已省略所选 DeepSeek 配置不支持的参数：' + '、'.join(omitted)))
+                effective_parameters(params, model)
+            if isinstance(config.get('body'), dict):
+                models(config['body'].get('nodes', []), path + '.body')
     payload = workflow.model_dump(mode='json')
+    if not migration:
+        models(payload['nodes'])
     if name: payload['name'] = name
     receipt_id = 'wfi_' + digest([scope(context), idempotency_key])
-    request_hash = digest([source_hash, converter_version(), selections, name])
+    request_hash = digest([source_hash, converter_version(), selections, name, 'migration'] if migration else
+                          [source_hash, converter_version(), selections, name])
     def existing():
         row = session.scalar(select(Resource).where(Resource.tenant_id == context.tenant_id, Resource.workspace_id == context.workspace_id,
             Resource.kind == 'workflow_file_receipt', Resource.resource_id == receipt_id, Resource.owner_id == context.operator_id))
@@ -186,6 +231,8 @@ def confirm(content, filename, token, source_hash, idempotency_key, selections, 
     found = existing()
     if found: return {'workflow': view(found), 'report': report, 'replayed': True}
     payload['id'] = new_id('workflow')
+    from app.workflow_events import validate_bindings
+    validate_bindings(session, context, payload)
     try:
         with session.begin_nested():
             save_resource(session, 'workflow_file_receipt', receipt_id, {'request_hash': request_hash, 'workflow_id': payload['id']}, context)
@@ -195,6 +242,49 @@ def confirm(content, filename, token, source_hash, idempotency_key, selections, 
         if found: return {'workflow': view(found), 'report': report, 'replayed': True}
         raise
     return {'workflow': view(payload), 'report': report, 'replayed': False}
+
+def complete_migration(workflow_id, expected, session, context):
+    from app.execution.node_settings import revision, view
+    from app.platform_api import write_lock
+    from app.rbac import audit
+    from app.workflow_events import validate_bindings
+    from app.workflow_io.migration import migration_info
+    from app.model_catalog.service import resolve_runtime_model
+    from app.agents.model_adapter import effective_parameters
+
+    write_lock(session)
+    gate(session, context)
+    current = get_resource(session, 'workflow', workflow_id, context, access='write')
+    if revision(current) != expected:
+        raise AppError('WORKFLOW_REVISION_CONFLICT', '流程已更新，请重新读取后完成迁移', 409)
+    if not migration_info(current):
+        raise AppError('MIGRATION_DRAFT_UNAVAILABLE', '该流程没有待完成的迁移', 422)
+    candidate = deepcopy(current)
+    candidate['ui'].pop('dify_migration')
+    for node in candidate['nodes']:
+        ui = node.get('ui', {})
+        if ui.get('dify_placeholder'):
+            raise AppError('WORKFLOW_MIGRATION_REQUIRED', '请替换或移除全部待适配节点', 422, {'node_id': node['id']})
+        for key in ('dify_placeholder', 'dify_ports', 'dify_type'):
+            ui.pop(key, None)
+        config = node.get('config', {})
+        if identifier := config.get('model_config_id'):
+            model = resolve_runtime_model(identifier, context=context, session=session, expected_version=config.get('model_config_version'))
+            if config.get('vision_enabled'):
+                from app.agents.vision import profile
+                profile(model)
+            effective_parameters(config.get('model_parameters'), model)
+    ordered = validate_workflow(WorkflowDefinition.model_validate(candidate))
+    from app.runner.registry import node_registry
+    disabled = {item['type'] for item in node_registry()['items'] if item['status'] == 'unavailable'}
+    if any(node.type in disabled for node in ordered):
+        raise AppError('WORKFLOW_MIGRATION_REQUIRED', '请移除目标平台仍无法运行的节点', 422)
+    validate_bindings(session, context, candidate)
+    save_resource(session, 'workflow', workflow_id, candidate, context)
+    audit(session, context, 'workflow_migration.complete', 'workflow', workflow_id)
+    session.commit()
+    return view(candidate)
+
 
 def export(body, session, context):
     gate(session, context)

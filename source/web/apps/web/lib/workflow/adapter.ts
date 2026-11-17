@@ -12,7 +12,6 @@ export function readinessReason(def?: NodeDefinition): string {
   if (def.reason.includes('实时注册表未连接')) return '能力目录未连接，恢复后即可重新检查。';
   if (def.type === 'code') return '尚未提供隔离的安全执行环境。';
   if (def.type === 'human_approval') return def.status === 'supported' ? '等待指定审批人处理；处理结果会保存在运行记录中。' : '尚未提供可用的审批与恢复能力。';
-  if (def.type === 'trigger') return '尚未提供定时或事件触发服务。';
   if (def.reason.includes('Module integration pending')) return '节点执行服务尚未完成接入。';
   if (def.type === 'database_query') return def.status === 'supported' ? '按实际使用者行列权限查询发布表，返回明细、统计与版本口径。' : '数据查询服务尚未就绪，请刷新能力目录。';
   if (['plugin', 'http'].includes(def.type) && def.status === 'needs_configuration') return '请选择已发布工具版本和受保护连接。';
@@ -28,8 +27,9 @@ export function nodeGroup(node: NodeDefinition): string {
 export const typedTriggers = ['trigger_text', 'trigger_image', 'trigger_audio', 'trigger_file', 'trigger_mixed'];
 export function isEntryType(kind: string, definition?: NodeDefinition): boolean { return ['start', 'input', 'trigger', ...typedTriggers].includes(kind) || definition?.category === 'trigger' || definition?.entry === true; }
 export function entryConflict(workflow: WorkflowDefinition, definition: NodeDefinition): string | null {
+  if (definition.type === 'trigger' && workflow.nodes.some(n => isEntryType(n.type))) return '事件触发须作为唯一入口，请先移除现有入口';
   if (typedTriggers.includes(definition.type)) {
-    if (workflow.nodes.some(n => ['start', 'input'].includes(n.type))) return '消息触发入口不能与旧开始/输入节点混用；请显式新建或迁移画布';
+    if (workflow.nodes.some(n => ['start', 'input', 'trigger'].includes(n.type))) return '消息触发入口不能与开始、输入或事件入口混用';
     if (workflow.nodes.some(n => n.type === definition.type)) return '每种消息触发类型只能有一个入口';
   } else if (['start', 'input'].includes(definition.type) && workflow.nodes.some(n => isEntryType(n.type))) return '旧开始/输入入口不能与其他入口混用';
   return null;
@@ -43,6 +43,7 @@ export function nodeTone(def?: NodeDefinition): string {
   return ({ intelligence: 'model', knowledge: 'data', data: 'data', control: 'control', transform: 'data', tools: 'tool', finance: 'compute' } as Record<string, string>)[def?.category || ''] || 'control';
 }
 export function outputPorts(node: WorkflowNode, definition?: NodeDefinition): string[] {
+  if (Array.isArray(node.ui?.dify_ports)) return node.ui.dify_ports;
   if (['end', 'output', 'answer'].includes(node.type)) return [];
   if (node.type === 'if_else') return ['true', 'false'];
   if (node.type === 'question_classifier') {
@@ -107,6 +108,7 @@ export function availableVariables(workflow: WorkflowDefinition, nodeId: string,
   };
   const conditional=(id:string)=>workflow.nodes.some(node => node.id === id && typedTriggers.includes(node.type)) || Array.from(ancestors(workflow,id)).some(parent=>{const n=workflow.nodes.find(n=>n.id===parent);return n&&(['if_else','question_classifier'].includes(n.type)||n.type.startsWith('trigger_'));});
   const outputSchema=(n:WorkflowNode):Schema=>{
+    if (n.type === 'trigger') return n.output_schema || registry?.items.find(item => item.type === 'trigger')?.output_schema || {};
     if(isEntryType(n.type))return workflow.ui?.field_contract==='business_v1'?workflow.input_schema||{type:'object'}:n.output_schema||{type:'object',properties:{inputs:workflow.input_schema||{type:'object'}}};
     if(n.type==='llm'||n.type==='agent')return n.config.response_format?.type&&n.config.response_format.type!=='text'?(n.output_schema||n.config.response_format.schema||{type:'object'}):{type:'object',properties:{text:{type:'string'}}};
     if(n.output_schema)return n.output_schema;

@@ -69,7 +69,11 @@ async def resume(scheduler, session, context, run_id):
         if not scheduler.accepting or scheduler.queue.full(): raise AppError("QUEUE_FULL", "运行队列暂不可用", 429)
         resource = session.scalar(select(Resource).where(Resource.kind=="run", Resource.resource_id==run_id, Resource.owner_id==context.operator_id))
         original = resource.payload
-        run.update(status="resuming", updated_at=utc_now())
+        resumed_at = utc_now()
+        if pending_approvals:
+            from app.approval_clock import account_for_approval_wait
+            account_for_approval_wait(session, context, run, resumed_at)
+        run.update(status="resuming", updated_at=resumed_at)
         run.pop("error", None)
         if pending_approvals: run["resume_approval_ids"] = [row.id for row in pending_approvals]
         changed = session.execute(update(Resource).where(Resource.id==resource.id, Resource.payload==original).values(payload=json.dumps(run, ensure_ascii=False)))

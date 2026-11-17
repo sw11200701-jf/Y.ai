@@ -110,7 +110,7 @@ async def approved_model_address(config):
         raise AppError('MODEL_ERROR', '无法解析已配置的模型服务地址', 502) from None
 
 
-async def test_connection(config, *, context, session):
+async def test_connection(config, *, context, session, include_models=False):
     """No inference or customer prompt. Bounded GET to an administrator endpoint."""
     address = await approved_model_address(config)
     from .service import managed_row, PROVIDER
@@ -122,6 +122,7 @@ async def test_connection(config, *, context, session):
     port = parsed.port or (443 if parsed.scheme == 'https' else 80)
     target = f'{parsed.scheme}://{host}:{port}{parsed.path.rstrip("/")}/models'
     headers = {'Host': parsed.netloc, 'Accept': 'application/json'}
+    token = None
     if config.secret_ref:
         from app.secrets import read_secret
         try:
@@ -136,20 +137,42 @@ async def test_connection(config, *, context, session):
                 follow_redirects=False, timeout=config.timeout_seconds) as client:
             async with client.stream('GET', target, headers=headers, extensions={'sni_hostname': parsed.hostname}) as response:
                 if response.status_code not in (200, 404, 405, 501):
-                    raise AppError('MODEL_ERROR', '平台连通测试失败，请核对地址和认证', 502)
+                    from app.agents.model_diagnostics import provider_http_error
+                    raise await provider_http_error(response, secrets=(token,))
                 size = 0
+                chunks = []
                 async for chunk in response.aiter_bytes():
                     size += len(chunk)
                     if size > 262144:
                         raise AppError('MODEL_ERROR', '平台连通响应超过限制', 502)
+                    chunks.append(chunk)
                 listing_supported = response.status_code == 200
+                discovered = []
+                if listing_supported:
+                    import json
+                    payload = json.loads(b''.join(chunks))
+                    if not isinstance(payload, dict) or not isinstance(payload.get('data'), list):
+                        raise AppError('MODEL_LIST_INVALID', '平台未返回兼容的模型目录，可手动填写模型 ID', 502)
+                    seen = set()
+                    for item in payload['data']:
+                        name = item.get('id') if isinstance(item, dict) else None
+                        if isinstance(name, str) and 0 < len(name) <= 200 and not any(ord(c) < 32 for c in name) and name not in seen:
+                            seen.add(name)
+                            discovered.append({'id': name})
+                        if len(discovered) >= 1000:
+                            break
     except AppError:
         raise
     except (TimeoutError, httpx.TimeoutException):
         raise AppError('MODEL_TIMEOUT', '平台连通测试超时', 504) from None
     except Exception:
         raise AppError('MODEL_ERROR', '平台连通测试未完成', 502) from None
+    _, latest = managed_row(session, context, PROVIDER, config.model_config_id, write=True)
+    if config.config_version != f'p{latest["revision"]}':
+        raise AppError('MODEL_VERSION_CHANGED', '平台配置已变化，本次目录结果已丢弃，请重新拉取', 409)
     return {'connected': True, 'inference_verified': False, 'test_kind': 'connection',
+            'provider_revision': latest['revision'], 'credential_version': latest.get('credential', {}).get('version', 0),
+            **({'items': discovered, 'truncated': len(discovered) >= 1000} if include_models else {}),
             'model_listing_supported': listing_supported,
             'message': ('平台模型列表地址已响应；尚未验证模型推理' if listing_supported else
                         '地址已响应，但未提供模型列表；尚未验证认证和推理，请手动添加模型后做推理测试')}

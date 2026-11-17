@@ -84,7 +84,7 @@ DEFINITIONS["parameter_extractor"].update(config_schema=obj({"mode":enum("demo",
 DEFINITIONS["question_classifier"].update(config_schema=obj({"mode":enum("demo","model"),"model_config_id":STRING,"classes":{"type":"array","minItems":1,"maxItems":16,"items":obj({"id":STRING,"label":STRING,"keywords":{"type":"array","items":STRING}},("id","label","keywords"))}},("mode","classes")),input_schema=obj({"question":STRING},("question",)),output_schema=obj({"class_id":STRING,"mode":enum("demo","model")},("class_id","mode")))
 for model_node in ("parameter_extractor", "question_classifier"):
     DEFINITIONS[model_node]["config_schema"]["properties"]["model_config_version"] = STRING
-DEFINITIONS["document_extractor"].update(config_schema=obj({"chunk_size":integer(200,2000),"chunk_overlap":integer(0,200)}),input_schema=obj({"file_id":STRING},("file_id",)),output_schema=obj({"file_id":STRING,"chunks":ARRAY,"chunk_count":{"type":"integer"},"text_length":{"type":"integer"},"source_refs":ARRAY,"extraction_method":STRING,"warnings":ARRAY},("file_id","chunks"),additional=True))
+DEFINITIONS["document_extractor"].update(config_schema=obj({"chunk_size":integer(200,2000),"chunk_overlap":integer(0,200),"include_plain_text":BOOL}),input_schema=obj({"file_id":STRING},("file_id",)),output_schema=obj({"file_id":STRING,"chunks":ARRAY,"chunk_count":{"type":"integer"},"text_length":{"type":"integer"},"source_refs":ARRAY,"extraction_method":STRING,"warnings":ARRAY,"text":STRING},("file_id","chunks"),additional=True))
 DEFINITIONS["knowledge_retrieval"].update(config_schema=obj({"top_k":integer(1,20)}),input_schema=obj({"query":STRING,"file_ids":{"type":"array","minItems":1,"items":STRING}},("query","file_ids")),output_schema=obj({"method":STRING,"hits":ARRAY,"source_refs":ARRAY,"warnings":ARRAY},("method","hits"),additional=True))
 for spec in DEFINITIONS.values():
     if spec["service"]:
@@ -94,7 +94,15 @@ DEFINITIONS["knowledge_retrieval"]["input_schema"]=obj({"query":STRING,"file_ids
 DEFINITIONS["knowledge_retrieval"]["output_schema"]["properties"].update(used_versions=ARRAY,used_chunks=ARRAY,snapshot_id=STRING)
 define("code","代码执行","advanced",reason="Unavailable: no isolated sandbox; API-process eval/exec/shell is prohibited")
 define("human_approval","人工审批","advanced",obj({"title":{"type":"string","minLength":1,"maxLength":200},"approver_ids":{"type":"array","minItems":1,"maxItems":16,"uniqueItems":True,"items":STRING},"expires_seconds":integer(1,86400),"allow_self":BOOL},("title","approver_ids","expires_seconds")),outputs=obj({"approved":BOOL,"approval_id":STRING},("approved","approval_id")))
-define("trigger","定时/事件触发","advanced",reason="Unavailable: durable external trigger scheduler is not implemented")
+define("trigger","事件触发","control",obj({"event_id":STRING},("event_id",)),
+       obj(),obj({"event_id":STRING,"occurrence_id":STRING,"source_run_id":STRING,"payload":OBJECT},
+                 ("event_id","occurrence_id","source_run_id","payload")))
+define("event_emit","发出事件","control",
+       obj({"event_id":STRING,"schedule":enum("immediate","at","delay"),"scheduled_at":STRING,
+            "delay_seconds":integer(1,31536000)},("event_id","schedule")),
+       obj({"payload":OBJECT},("payload",)),
+       obj({"event_id":STRING,"occurrence_id":STRING,"scheduled_at":STRING},
+           ("event_id","occurrence_id","scheduled_at")))
 for message_type,label in (("text","文本消息"),("image","图片消息"),("audio","语音消息"),("file","文件消息"),("mixed","混合消息")):
     define("trigger_"+message_type,label,"trigger",config=obj({"message_field":STRING,"attachments_field":STRING}),outputs=obj({"inputs":OBJECT,"query":OBJECT,"prompt":STRING,"message":OBJECT},additional=True))
 DEFINITIONS["output"]["config_schema"]=obj({"presentation":enum("auto","text","table","files","mixed","json")})

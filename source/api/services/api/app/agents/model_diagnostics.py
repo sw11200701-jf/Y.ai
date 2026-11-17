@@ -54,5 +54,6 @@ async def provider_http_error(response,*,secrets=()):
     if identifier:detail['provider_request_id']=identifier
     # Keep gateway status/code distinct from this application's RBAC401/403/404.
     # This is NOT a completed-model receipt and must not alter effect replay rules.
-    return AppError('MODEL_ERROR',f'{message}（上游HTTP {status}）',502,detail)
+    code = 'MODEL_RATE_LIMIT' if status == 429 else 'MODEL_ERROR'
+    return AppError(code,f'{message}（上游HTTP {status}）',502,detail)
 

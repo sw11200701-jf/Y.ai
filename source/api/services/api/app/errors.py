@@ -60,4 +60,9 @@ class AppError(Exception):
         self.code, self.message, self.status_code, self.details = code, message, status_code, details
 
     def as_dict(self):
-        return {"code": self.code, "message": chinese_message(self.code,self.message), "details": safe_details(self.details)}
+        details = safe_details(self.details)
+        message = chinese_message(self.code, self.message)
+        if self.code == "OUTCOME_UNKNOWN" and isinstance(details, dict) and details.get("cause") == "MODEL_RATE_LIMIT":
+            details.update(upstream_status=429, reason="rate_or_quota")
+            message = "模型服务返回 HTTP 429（限流或额度限制），调用结果尚未确认，禁止自动重试"
+        return {"code": self.code, "message": message, "details": details}

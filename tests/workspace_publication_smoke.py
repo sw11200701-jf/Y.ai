@@ -100,6 +100,15 @@ def check():
         assert choices(alice)[agent_id]["workflow_agent"]
         assert linked["id"] not in choices(alice)
         assert run(alice, {"agent_id": agent_id, "agent_version_id": published["id"]})["text"] == "Advanced result"
+        def history(client, query):
+            return {item["id"] for item in body(client.get("/api/v1/runs?" + query), 200)["items"]}
+
+        agent_runs = history(alice, "agent_id=" + agent_id)
+        workflow_runs = history(alice, "workflow_id=" + flow_id)
+        assert len(agent_runs) == 1 and len(workflow_runs) == 2
+        assert agent_runs.isdisjoint(workflow_runs)
+        assert history(owner, "agent_id=" + agent_id) == set()
+        assert body(alice.get(f"/api/v1/runs?workflow_id={flow_id}&agent_id={agent_id}"), 422)["error"]["code"] == "RUN_LIST_SCOPE_INVALID"
         assert post(alice, "/runs", {"workflow_id": linked["id"], "prompt": "Denied"}).status_code == 403
         assert body(alice.get(f"/api/v1/agents/{agent_id}/versions"), 200)["items"][0]["id"] == published["id"]
         assert publish_flow(linked, "private", 1).status_code == 201

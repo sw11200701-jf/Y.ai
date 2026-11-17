@@ -182,7 +182,7 @@ def _locator_text(locator):
     return f"lines:{locator['start_line']}-{locator['end_line']}"
 
 def validate_extraction_request(*, file_id: str, context: BusinessContext, session: Session,
-                                chunk_size: int = 1000, chunk_overlap: int = 100, agent_scope=None):
+                                chunk_size: int = 1000, chunk_overlap: int = 100, agent_scope=None, include_plain_text: bool = False):
     """Pure authorization/configuration preflight; repeated at actual extraction."""
     validate_file_id(file_id)
     from app.knowledge.service import authorize_document_file
@@ -196,17 +196,23 @@ def validate_extraction_request(*, file_id: str, context: BusinessContext, sessi
             or not 0 <= chunk_overlap <= 200 or chunk_overlap >= chunk_size):
         raise AppError("VALIDATION_ERROR", "chunk_size须为200..2000，overlap须为0..200且小于size")
     doc = get_resource(session, "document", file_id, context)
+    if include_plain_text and (doc['format'] not in {'text', 'markdown'} or doc['size_bytes'] > 64000):
+        raise AppError('DOCUMENT_UNSUPPORTED', '工作流原文输出仅支持 64 KB 以内的 TXT 或 Markdown', 422)
     if doc.get("status") == "extracted" and (doc["chunk_size"] != chunk_size or doc["chunk_overlap"] != chunk_overlap):
         raise AppError("CONFLICT", "资料已按固定切分参数解析，拒绝静默改变文件ID", status_code=409)
     return doc
 
 
 async def extract_document(*, file_id: str, context: BusinessContext, session: Session,
-                           chunk_size: int = 1000, chunk_overlap: int = 100, agent_scope=None) -> dict:
+                           chunk_size: int = 1000, chunk_overlap: int = 100, agent_scope=None, include_plain_text: bool = False) -> dict:
     doc = validate_extraction_request(file_id=file_id, context=context, session=session,
-                                      chunk_size=chunk_size, chunk_overlap=chunk_overlap, agent_scope=agent_scope)
+                                      chunk_size=chunk_size, chunk_overlap=chunk_overlap, agent_scope=agent_scope,
+                                      include_plain_text=include_plain_text)
     if doc.get("status") == "extracted":
-        return _extraction_result(doc)
+        result = _extraction_result(doc)
+        if include_plain_text:
+            result['text'] = _decode_plain_text(base64.b64decode(doc['content_base64'], validate=True))
+        return result
     content = base64.b64decode(doc["content_base64"], validate=True)
     chunks, warnings, total = [], [], 0
     if doc["format"] == "docx":
@@ -244,7 +250,10 @@ async def extract_document(*, file_id: str, context: BusinessContext, session: S
                chunk_overlap=chunk_overlap, extracted_at=utc_now(), source_refs=[c["source_ref"] for c in chunks],
                extraction_method="text_layer" if doc["format"] == "pdf" else "text", warnings=warnings)
     save_resource(session, "document", file_id, doc, context)
-    return _extraction_result(doc)
+    result = _extraction_result(doc)
+    if include_plain_text:
+        result['text'] = _decode_plain_text(content)
+    return result
 
 def _extraction_result(doc):
     return {"file_id": doc["id"], "filename": doc["filename"], "sha256": doc["sha256"], "chunks": doc["chunks"],

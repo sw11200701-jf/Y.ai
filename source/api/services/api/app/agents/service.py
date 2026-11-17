@@ -120,6 +120,10 @@ def publish_agent(*, agent_id, context, session, audience=None):
     result = {"id": new_id("av"), "agent_id": agent_id, "version": max((v["version"] for v in versions), default=0) + 1,
               "name": config["name"], "status": "published", "config": deepcopy(config), "created_at": utc_now()}
     if snapshot is not None:
+        from app.workflow_events import trigger_id, validate_bindings
+        if trigger_id(snapshot):
+            raise AppError("EVENT_ENTRY_REQUIRES_STANDALONE", "事件接收流程须作为独立工作流发布", 422)
+        validate_bindings(session, context, snapshot, published=True)
         if audience is not None:
             sharing.pin_agents(session, context, snapshot)
         result.update(workflow_snapshot=snapshot, tool_bindings=workflow_bindings)

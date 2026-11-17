@@ -73,6 +73,8 @@ def persist(context,*,workflow_id=None,body=None,node_settings=None,expected=Non
         else:validate_workflow(validated)
         from app.user_variables import validate_references
         validate_references(validated,context,session);payload=clean(validated.model_dump(mode='json'))
+        from app.workflow_events import validate_bindings
+        validate_bindings(session, context, payload)
         save_resource(session,'workflow',payload['id'],payload,context)
         audit(session,context,'workflow_node_settings_save' if node_settings else 'workflow_save','workflow',payload['id'])
         session.commit();return view(payload)

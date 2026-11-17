@@ -19,22 +19,30 @@ const modalLayers={management:1000,templates:1100,editor:1200,result:1300,confir
 type CheckRecord={order:number;identityEpoch:number;status:'passed'|'failed'|'unconfirmed';at:string;providerId:string;providerRevision:number;modelId?:string;modelRevision?:number;modelName?:string};
 const checkKey=(epoch:number,provider:Json,model?:Json)=>`${epoch}:${provider.id}:${provider.revision}${model?`:${model.id}:${model.revision}`:''}`;
 const revisionKnown=(value:Json)=>Number.isInteger(value.revision)&&value.revision>0;
+function modelConnectionMessage(error:unknown){
+ const e=error as {code?:string;name?:string;details?:{reason?:string}};
+ if(e?.code==='MODEL_TIMEOUT'||e?.code==='MODEL_UNREACHABLE'||e?.name==='TimeoutError')return '本机未能及时连通模型服务。请检查服务地址及当前网络，平台配置已保留。';
+ if(e?.code==='CONNECTION_BLOCKED'||e?.code?.startsWith('MODEL_RESOLVER_'))return '模型地址未通过网络连接检查。请核对服务地址或本机 DNS。';
+ if(e?.details?.reason==='authentication')return '模型服务拒绝了当前密钥，请在平台设置中核对密钥及其所属项目。';
+ return errorMessage(error);
+}
 export default function ModelManagement(){
  const {session}=useSession(),{modal}=App.useApp();const manage=canOpenPage(session.user,'models'),reviewer=session.user.role==='super_admin';
  const [presets,setPresets]=useState<Json[]>([]),[presetsError,setPresetsError]=useState(''),[presetsLoading,setPresetsLoading]=useState(false),[templatesOpen,setTemplatesOpen]=useState(false);
  const [providers,setProviders]=useState<Json[]>([]),[selected,setSelected]=useState<Json>(),[models,setModels]=useState<Json[]>([]);
+ const [discovery,setDiscovery]=useState<{providerId:string;revision:number;items:Json[];loading:boolean;message:string;requestId?:string}>();
  const [connectionChecks,setConnectionChecks]=useState<Record<string,CheckRecord>>({}),[inferenceChecks,setInferenceChecks]=useState<Record<string,CheckRecord>>({});const policyEpoch=useRef(0);
  const [managementOpen,setManagementOpen]=useState(false);const managementOpenRef=useRef(false),providerButtons=useRef<Record<string,HTMLButtonElement|null>>({});
  const [providersLoading,setProvidersLoading]=useState(true),[loading,setLoading]=useState(false),[providersError,setProvidersError]=useState(''),[modelsError,setModelsError]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[errorTitle,setErrorTitle]=useState('操作未完成'),[failure,setFailure]=useState<{status?:number;code?:string;request_id?:string}>(),[notice,setNotice]=useState('');
  const [testTarget,setTestTarget]=useState<{kind:'connection'|'inference';providerId:string;providerName:string;modelId?:string;modelName?:string;epoch:number;selection:number;ticket:number}>();
  const [trialText,setTrialText]=useState(''),[trialLimit,setTrialLimit]=useState<number|null>(512),[trial,setTrial]=useState<TrialReceipt>(),[trialSent,setTrialSent]=useState(false);
- const [editing,setEditing]=useState<{kind:'provider'|'model';value?:Json}>(),[dirty,setDirty]=useState(false);const [form]=Form.useForm();
+ const [editing,setEditing]=useState<{kind:'provider'|'model';value?:Json}>(),[dirty,setDirty]=useState(false),[manualModelId,setManualModelId]=useState(false);const [form]=Form.useForm();
  const sequence=useRef(0),providerSequence=useRef(0),presetSequence=useRef(0),actionSequence=useRef(0),alive=useRef(false),selectedRef=useRef<Json|undefined>(undefined),lock=useRef(false),dirtyRef=useRef(false);dirtyRef.current=dirty;
  const [confirming,setConfirming]=useState(false);const confirmationGeneration=useRef(0),confirmationReturnFocus=useRef<HTMLElement|null>(null),managerContent=useRef<HTMLElement|null>(null),childReturnFocus=useRef<HTMLElement|null>(null),creationReturnFocus=useRef<HTMLElement|null>(null);
  const overlayState=useRef({editing:false,result:false,templates:false,confirming:false});overlayState.current={editing:!!editing,result:!!testTarget,templates:templatesOpen,confirming};
  const portalContainer=useCallback(()=>document.body,[]);
- const authType=Form.useWatch('auth_type',form),presetId=Form.useWatch('preset',form);
+ const authType=Form.useWatch('auth_type',form),presetId=Form.useWatch('preset',form),credentialAction=Form.useWatch('credential_action',form);
  const [profileSupported,setProfileSupported]=useState(false),actualModel=Form.useWatch('model_name',form),profile=Form.useWatch(['capabilities','reasoning_profile'],form),declaredParameters=Form.useWatch(['capabilities','parameters'],form);
  const [visionSupported,setVisionSupported]=useState(false);
  const valid=(epoch:number)=>alive.current&&epoch===currentIdentityEpoch();
@@ -52,9 +60,20 @@ export default function ModelManagement(){
  },[form,dismiss]);
  async function choose(provider:Json){
   const id=++sequence.current,epoch=currentIdentityEpoch();setTestTarget(undefined);selectedRef.current=provider;setSelected(provider);setModels([]);setLoading(true);setModelsError('');setError('');setFailure(undefined);setNotice('');
+  if(provider.can_manage&&provider.approved&&provider.enabled&&(!discovery||discovery.providerId!==provider.id||discovery.revision!==provider.revision))void discover(provider,id,epoch);
   try{const items=await list(`/model-providers/${encodeURIComponent(provider.id)}/models`,{signal:AbortSignal.timeout(15000)});if(valid(epoch)&&id===sequence.current)setModels(items);}
   catch(e){if(valid(epoch)&&id===sequence.current)setModelsError(errorMessage(e));}
   finally{if(valid(epoch)&&id===sequence.current)setLoading(false);}
+ }
+ async function discover(provider:Json,id=sequence.current,epoch=currentIdentityEpoch()){
+  setDiscovery({providerId:provider.id,revision:provider.revision,items:[],loading:true,message:'正在使用当前配置拉取可见模型，不发送推理请求…'});
+  try{
+   const result=await request(`/model-providers/${encodeURIComponent(provider.id)}/discover-models`,{method:'POST',body:JSON.stringify({}),headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000)});
+   if(valid(epoch)&&id===sequence.current)setDiscovery({providerId:provider.id,revision:provider.revision,items:result.items||[],loading:false,message:result.model_listing_supported?`已使用密钥版本 ${result.credential_version||'历史版本'} 拉取 ${result.items?.length||0} 个模型。仅为候选目录，添加后仍按原有规则审批。`:'平台未提供模型列表，可以手动填写模型 ID。'});
+  }catch(e){
+   const requestId=(e as {request_id?:string})?.request_id;
+   if(valid(epoch)&&id===sequence.current)setDiscovery({providerId:provider.id,revision:provider.revision,items:[],loading:false,message:modelConnectionMessage(e),requestId:requestId&&/^[a-f0-9]{32}$/i.test(requestId)?requestId:undefined});
+  }
  }
  async function load(refreshModels=false){
   const id=++providerSequence.current,epoch=currentIdentityEpoch();setProvidersLoading(true);setProvidersError('');
@@ -83,11 +102,18 @@ export default function ModelManagement(){
  }
  function addProvider(){const active=document.activeElement;creationReturnFocus.current=active&&typeof (active as HTMLElement).focus==='function'?active as HTMLElement:null;setError('');setFailure(undefined);setNotice('');setTemplatesOpen(true);void loadPresets();}
  function edit(kind:'provider'|'model',value?:Json,preset?:Json){if(lock.current)return;captureManagerFocus();setTestTarget(undefined);setTemplatesOpen(false);setError('');setFailure(undefined);setNotice('');setDirty(false);setEditing({kind,value});form.resetFields();
+  setManualModelId(false);
+  form.setFieldValue('credential_action',value?.has_key?'keep':'replace');
   form.setFieldsValue({visibility:value?.visibility||(reviewer?'public':'private'),...(kind==='provider'?{name:value?.name||preset?.name||'',protocol:'openai_compatible',preset:value?.preset||preset?.id||'custom',base_url:value?.base_url||preset?.base_url||'',auth_type:value?.auth_type||preset?.auth_type||'api_key',timeout_seconds:value?.timeout_seconds??20,enabled:value?.enabled??true,allow_private_network:value?.allow_private_network??false,api_key:'',clear_api_key:false,retain_api_key:false}:{name:value?.name||'',model_name:value?.model_name||'',enabled:value?.enabled??true,context_window:value?.context_window??131072,max_output_tokens:value?.max_output_tokens??16384,capabilities:value?.capabilities||{parameters:['temperature','max_tokens'],tools:false,json_object:false,json_schema:false,reasoning_summary:false,reasoning_explanation:false}})});
+ }
+ function addModel(){
+  const provider=selectedRef.current;if(!provider||lock.current)return;
+  edit('model');
+  if(provider.approved&&provider.enabled&&(!discovery||discovery.providerId!==provider.id||discovery.revision!==provider.revision))void discover(provider);
  }
  async function act(fn:(current:()=>boolean)=>Promise<void>,title='操作未完成'){
   if(lock.current)return;lock.current=true;setBusy(true);setError('');setErrorTitle(title);setNotice('');setFailure(undefined);const action=++actionSequence.current,epoch=currentIdentityEpoch(),id=sequence.current,policy=policyEpoch.current;const current=()=>valid(epoch)&&id===sequence.current&&action===actionSequence.current&&policy===policyEpoch.current;
-  try{await fn(current);}catch(e){if(current()){const details=e as {status?:number;code?:string;request_id?:string};const policyTest=details?.status===403&&details?.code==='CONNECTION_BLOCKED'&&(title==='测试推理未完成'||title==='连接测试未完成');setError(policyTest?'连接被网络安全策略阻止。请核对服务地址和代理或 DNS 设置后重试；配置已保留。':errorMessage(e));setFailure({status:details?.status,code:details?.code,request_id:details?.request_id});}}finally{if(action===actionSequence.current){lock.current=false;if(valid(epoch))setBusy(false);}}
+  try{await fn(current);}catch(e){if(current()){const details=e as {status?:number;code?:string;request_id?:string};setError(['连接测试未完成','测试推理未完成'].includes(title)?modelConnectionMessage(e):errorMessage(e));setFailure({status:details?.status,code:details?.code,request_id:details?.request_id});}}finally{if(action===actionSequence.current){lock.current=false;if(valid(epoch))setBusy(false);}}
  }
  function recordCheck(kind:'connection'|'inference',provider:Json,model:Json|undefined,status:CheckRecord['status']){
   if(!revisionKnown(provider)||model&&!revisionKnown(model))return;
@@ -122,6 +148,12 @@ export default function ModelManagement(){
  }
  async function save(){if(!manage||!editing)return;const target=editing,parent=selectedRef.current;await act(async current=>{
   const value=await form.validateFields();if(!current())return;let path:string,body:Json;
+  if(target.kind==='provider'){
+   if(value.credential_action==='replace'&&value.auth_type==='api_key'&&!value.api_key?.trim())throw Error('请填写需要保存的新密钥。');
+   if(value.credential_action!=='replace')value.api_key='';
+   value.clear_api_key=value.credential_action==='clear';
+   if(value.clear_api_key&&value.auth_type==='api_key')value.enabled=false;
+  }
   if(target.kind==='provider'){path=target.value?`/model-providers/${encodeURIComponent(target.value.id)}`:'/model-providers';body={name:value.name,protocol:'openai_compatible',preset:value.preset,base_url:value.base_url,auth_type:value.auth_type,timeout_seconds:value.timeout_seconds,...(reviewer?{allow_private_network:!!value.allow_private_network}:{}),enabled:!!value.enabled,...(value.api_key?{api_key:value.api_key}:{}),clear_api_key:!!value.clear_api_key,retain_api_key:!!value.retain_api_key};}
   else{if(!parent)throw Error('请先选择平台。');if(value.capabilities?.reasoning_profile!=null)assertModelReasoningProfile(value.capabilities.reasoning_profile,value.model_name,profileSupported,value.capabilities.parameters||[],value.capabilities.tools===true);if(value.capabilities?.vision_profile!=null)assertModelVisionProfile(value.capabilities.vision_profile,value.model_name,visionSupported,value.capabilities.reasoning_profile);path=target.value?`/models/${encodeURIComponent(target.value.id)}`:`/model-providers/${encodeURIComponent(parent.id)}/models`;body={name:value.name,model_name:value.model_name,purpose:'chat',enabled:!!value.enabled,context_window:value.context_window,max_output_tokens:value.max_output_tokens,capabilities:value.capabilities};if(body.max_output_tokens>=body.context_window)throw Error('最大输出长度必须小于上下文上限。');}
   if(!target.value)body.visibility=reviewer?'public':value.visibility;
@@ -165,10 +197,27 @@ export default function ModelManagement(){
  const recentInference=selected&&Object.values(inferenceChecks).filter(value=>value.identityEpoch===currentIdentityEpoch()&&value.providerId===selected.id&&value.providerRevision===selected.revision&&models.some(model=>model.id===value.modelId&&model.revision===value.modelRevision)).sort((a,b)=>b.order-a.order)[0];
  const shownInference=testTarget?.modelId&&selected?inferenceChecks[checkKey(currentIdentityEpoch(),selected,models.find(model=>model.id===testTarget.modelId)||{})]:recentInference;
  const providerFields=<><Form.Item name="name" label="平台名称" rules={[{required:true,whitespace:true,max:100,message:'请输入平台名称（最多100字）'}]}><Input/></Form.Item><Form.Item name="preset" label="协议预设"><Select loading={presetsLoading} options={[...(!presets.some(p=>p.id===presetId)?[{value:presetId||'custom',label:!presetId||presetId==='custom'?'自定义 OpenAI-compatible':'已保存平台类型'}]:[]),...presets.map(p=>({value:p.id,label:p.name}))]} onChange={value=>{const preset=presets.find(p=>p.id===value);if(preset)form.setFieldsValue({protocol:'openai_compatible',base_url:preset.base_url,auth_type:preset.auth_type});}}/></Form.Item><Form.Item name="base_url" label="服务URL" rules={[{required:true,message:'请输入服务URL'}]} extra="支持根地址、/v1、/api/v3或/compatible-mode/v1；不要填写/chat/completions。地址可按业务空间和地域修改。"><Input placeholder="https://your-service.example/v1" autoComplete="off"/></Form.Item><Form.Item name="auth_type" label="认证"><Select options={[{value:'api_key',label:'API Key'},{value:'none',label:'无需认证'}]}/></Form.Item>
- {editing?.value?.has_key&&<p className="hint">已保存认证凭据，不回显明文。密钥留空保持原值。</p>}{authType==='api_key'&&<Form.Item name="api_key" label="新API Key" extra="只有填写新值才替换已存密钥。"><Input.Password autoComplete="new-password"/></Form.Item>}
- {editing?.value?.has_key&&<><Form.Item name="clear_api_key" valuePropName="checked"><Checkbox>明确清除已存密钥</Checkbox></Form.Item><Form.Item name="retain_api_key" valuePropName="checked"><Checkbox>修改服务URL后，明确允许向新地址发送已存密钥</Checkbox></Form.Item></>}
+ <Form.Item name="credential_action" label="密钥操作"><Select options={[...(editing?.value?.has_key?[{value:'keep',label:'保留当前密钥'},{value:'clear',label:'清除当前密钥（密钥认证平台将停用）'}]:[]),{value:'replace',label:'保存新密钥并替换旧密钥'}]}/></Form.Item>
+ {editing?.value?.has_key&&<p className="hint">当前：{editing.value.credential?.hint||'历史密钥（尾号未记录）'} · 版本 {editing.value.credential?.version||'未记录'}。不回显完整密钥。</p>}
+ {authType==='api_key'&&credentialAction==='replace'&&<Form.Item name="api_key" label="新 API Key" rules={[{required:true,whitespace:true,message:'请输入新密钥'}]} extra="保存后新调用使用新版本；旧密钥的清理状态会显示在平台详情中。"><Input.Password autoComplete="new-password"/></Form.Item>}
+ {editing?.value?.has_key&&credentialAction==='keep'&&<Form.Item name="retain_api_key" valuePropName="checked"><Checkbox>修改服务 URL 后，允许向新地址发送当前密钥</Checkbox></Form.Item>}
  <div className="field-grid"><Form.Item name="timeout_seconds" label="超时（秒）"><InputNumber min={0.1} max={300} step={0.1}/></Form.Item><Form.Item name="enabled" valuePropName="checked" label="启用平台"><Switch/></Form.Item></div>{reviewer&&<Form.Item name="allow_private_network" valuePropName="checked"><Checkbox>明确允许访问本机或私有网络服务</Checkbox></Form.Item>}</>;
- const modelFields=<><Form.Item name="name" label="模型显示名" rules={[{required:true,whitespace:true,max:100}]}><Input/></Form.Item><Form.Item name="model_name" label="服务实际model名称" rules={[{required:true,whitespace:true,max:200}]} extra="使用服务要求的模型名称；普通使用者只从目录选择显示名。"><Input/></Form.Item><div className="field-grid"><Form.Item name="context_window" label="上下文上限"><InputNumber min={512} max={1048576}/></Form.Item><Form.Item name="max_output_tokens" label="最大输出长度"><InputNumber min={1} max={393216}/></Form.Item></div><Form.Item name={['capabilities','parameters']} label="支持的生成参数"><Checkbox.Group options={Object.entries(parameterLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item name={['capabilities','reasoning_profile']}><ModelReasoningProfile active={editing?.kind==='model'} modelId={actualModel} parameters={declaredParameters||[]} onSupported={setProfileSupported} onRemoveUnsupported={()=>{form.setFieldValue(['capabilities','parameters'],(declaredParameters||[]).filter((key:string)=>!reasoningBlockedParameters(profile).includes(key)));setDirty(true);}}/></Form.Item><Form.Item name={['capabilities','vision_profile']}><ModelVisionProfile active={editing?.kind==='model'} modelId={actualModel} reasoning={profile} onSupported={setVisionSupported}/></Form.Item><div className="model-capability-switches">{[['tools','智能体工具调用'],['json_object','JSON对象输出'],['json_schema','JSON Schema结构化输出'],['reasoning_summary','服务提供公开思考摘要'],['reasoning_explanation','服务提供公开推理说明']].map(([key,label])=><Form.Item key={key} name={['capabilities',key]} valuePropName="checked" label={label}><Switch/></Form.Item>)}</div><Form.Item name="enabled" valuePropName="checked" label="启用模型"><Switch/></Form.Item><p className="hint">使用授权与管理权限独立；能力声明不代表连接或真实推理已通过。思考摘要或推理说明仅在服务明确支持时开启，结果按实际返回展示。</p></>;
+ const currentDirectory=selected&&discovery&&discovery.providerId===selected.id&&discovery.revision===selected.revision?discovery:undefined;
+ const directoryOptions=(currentDirectory?.items||[]).map(item=>({value:item.id,label:item.id,disabled:models.some(model=>model.model_name===item.id)}));
+ const useDirectory=!editing?.value&&!manualModelId;
+ const modelIdentifier=<>
+  <Form.Item name="model_name" label="模型 ID" rules={[{required:true,whitespace:true,max:200}]}>
+   {useDirectory?<Select showSearch placeholder="搜索并选择平台模型" optionFilterProp="label" loading={currentDirectory?.loading}
+    notFoundContent={currentDirectory?.loading?'正在拉取模型…':'未找到模型'}
+    options={directoryOptions} onChange={id=>{if(!form.getFieldValue('name'))form.setFieldValue('name',id.slice(0,100));}}/>:<Input placeholder="填写供应商提供的模型 ID"/>}
+  </Form.Item>
+  {!editing?.value&&<Space wrap>
+   {selected?.approved&&selected.enabled&&<Button htmlType="button" loading={currentDirectory?.loading} disabled={busy} onClick={()=>void discover(selected)}>重新拉取</Button>}
+   <Button htmlType="button" type="link" onClick={()=>{if(manualModelId&&!directoryOptions.some(item=>item.value===actualModel))form.setFieldValue('model_name',undefined);setManualModelId(!manualModelId);}}>{manualModelId?'从平台目录选择':'找不到模型？手动输入'}</Button>
+  </Space>}
+  {!editing?.value&&currentDirectory?.message&&<div className="hint" role="status">{currentDirectory.message}<SupportReference value={currentDirectory.requestId}/></div>}
+ </>;
+ const modelFields=<>{modelIdentifier}<Form.Item name="name" label="模型显示名" rules={[{required:true,whitespace:true,max:100}]}><Input/></Form.Item><div className="field-grid"><Form.Item name="context_window" label="上下文上限"><InputNumber min={512} max={1048576}/></Form.Item><Form.Item name="max_output_tokens" label="最大输出长度"><InputNumber min={1} max={393216}/></Form.Item></div><Form.Item name={['capabilities','parameters']} label="支持的生成参数"><Checkbox.Group options={Object.entries(parameterLabels).map(([value,label])=>({value,label}))}/></Form.Item><Form.Item name={['capabilities','reasoning_profile']}><ModelReasoningProfile active={editing?.kind==='model'} modelId={actualModel} parameters={declaredParameters||[]} onSupported={setProfileSupported} onRemoveUnsupported={()=>{form.setFieldValue(['capabilities','parameters'],(declaredParameters||[]).filter((key:string)=>!reasoningBlockedParameters(profile).includes(key)));setDirty(true);}}/></Form.Item><Form.Item name={['capabilities','vision_profile']}><ModelVisionProfile active={editing?.kind==='model'} modelId={actualModel} reasoning={profile} onSupported={setVisionSupported}/></Form.Item><div className="model-capability-switches">{[['tools','智能体工具调用'],['json_object','JSON对象输出'],['json_schema','JSON Schema结构化输出'],['reasoning_summary','服务提供公开思考摘要'],['reasoning_explanation','服务提供公开推理说明']].map(([key,label])=><Form.Item key={key} name={['capabilities',key]} valuePropName="checked" label={label}><Switch/></Form.Item>)}</div><Form.Item name="enabled" valuePropName="checked" label="启用模型"><Switch/></Form.Item><p className="hint">使用授权与管理权限独立；能力声明不代表连接或真实推理已通过。思考摘要或推理说明仅在服务明确支持时开启，结果按实际返回展示。</p></>;
  return <div className={styles.page}>
  <PageTitle eyebrow="MODELS" title={menuLabels.models} description="添加自己的平台和模型，或使用工作空间共享的模型。" action={manage&&<Button type="primary" onClick={addProvider} disabled={busy}>添加平台</Button>}/>
  {reviewer&&<ModelReviewQueue onChange={()=>{void load(true);window.dispatchEvent(new Event('zhangpu:model-catalog-changed'));}}/>}<section className={styles.providers} aria-label="已创建的平台" aria-busy={providersLoading}>
@@ -186,14 +235,27 @@ export default function ModelManagement(){
  {notice&&<Alert type="info" message={notice}/>}
  {selected?<>
   <div className={styles.detailHeading}><div><span className={styles.eyebrow}>当前平台</span><h2>{selected.name}</h2><p className={styles.detailEndpoint}>{selected.base_url}</p><Space wrap>{sharing(selected)}<Tag>{selected.enabled?'平台已启用':'平台已停用'}</Tag><Tag>{selected.auth_type==='none'?'无需认证':selected.has_key?'已配置认证':'尚未配置认证'}</Tag></Space></div>
-   {selected.can_manage&&<Space wrap>{visibilityAction('provider',selected)}<Button disabled={busy} onClick={()=>edit('provider',selected)}>平台设置</Button><Button disabled={busy||!selected.approved} onClick={()=>void test('connection')}>测试连接</Button><Button type="primary" disabled={busy} onClick={()=>edit('model')}>添加模型</Button><Popconfirm title="归档此平台？有子模型或引用时服务会拒绝。" disabled={busy} onConfirm={()=>act(async current=>{await request(`/model-providers/${encodeURIComponent(selected.id)}?expected_revision=${selected.revision}`,{method:'DELETE'});if(!current())return;sequence.current++;managementOpenRef.current=false;setManagementOpen(false);selectedRef.current=undefined;setSelected(undefined);setModels([]);setProviders(items=>items.filter(p=>p.id!==selected.id));await load();window.dispatchEvent(new Event('zhangpu:model-catalog-changed'));})}><Button disabled={busy} danger>归档平台</Button></Popconfirm></Space>}
+   {selected.can_manage&&<Space wrap>{visibilityAction('provider',selected)}<Button disabled={busy} onClick={()=>edit('provider',selected)}>平台设置</Button><Button disabled={busy||!selected.approved} onClick={()=>void test('connection')}>测试连接</Button><Button type="primary" disabled={busy} onClick={addModel}>添加模型</Button><Popconfirm title="归档此平台？有子模型或引用时服务会拒绝。" disabled={busy} onConfirm={()=>act(async current=>{await request(`/model-providers/${encodeURIComponent(selected.id)}?expected_revision=${selected.revision}`,{method:'DELETE'});if(!current())return;sequence.current++;managementOpenRef.current=false;setManagementOpen(false);selectedRef.current=undefined;setSelected(undefined);setModels([]);setProviders(items=>items.filter(p=>p.id!==selected.id));await load();window.dispatchEvent(new Event('zhangpu:model-catalog-changed'));})}><Button disabled={busy} danger>归档平台</Button></Popconfirm></Space>}
   </div>
+  {selected.can_manage&&<section className={styles.checkSummary} aria-label="当前密钥与清理状态">
+   <strong>当前密钥</strong><Space wrap><Tag>{selected.credential?.hint||(selected.has_key?'历史密钥，尾号未记录':'未配置密钥')}</Tag><Tag>版本 {selected.credential?.version||'未记录'}</Tag>{selected.credential?.identifier&&<Tag>凭据编号 {selected.credential.identifier}</Tag>}</Space>
+   {selected.credential?.last_operation==='unchanged'&&<p>最近提交的密钥与当前密钥相同，未重复替换。</p>}
+   <p>已发出的请求可能仍使用原密钥；新请求会读取当前密钥版本。仅替换同一平台的密钥，无需重新配置已有工作流。</p>
+   <p>{selected.credential?.changed_at?`最近变更：${new Date(selected.credential.changed_at).toLocaleString('zh-CN')}`:'历史配置暂无密钥变更记录。'} · {selected.approved?(selected.enabled?'后续调用使用当前版本':'平台已停用，不会发起新调用'):'配置待审批，暂不可调用'}。平台下的所有模型共用此密钥。</p>
+   <p>{selected.credential?.cleanup_status==='pending'?'新配置已保存，旧密钥已停止引用，但加密凭据库清理尚未完成。':selected.credential?.cleanup_status==='removed'?'本次替换涉及的旧密钥已从当前加密凭据库移除。':'暂无本次替换的旧密钥清理记录。'} 本地清理不会撤销供应商账户中的密钥，也不会改写历史备份。</p>
+   {selected.credential?.cleanup_status==='pending'&&<Button disabled={busy} onClick={()=>void act(async current=>{const result=await send(`/model-providers/${encodeURIComponent(selected.id)}/cleanup-credentials`,{});if(current()){selectedRef.current=result;setSelected(result);setProviders(items=>items.map(p=>p.id===result.id?result:p));}},'旧密钥清理未完成')}>重试清理旧密钥</Button>}
+  </section>}
+  {selected.can_manage&&<section className={styles.checkSummary} aria-label="平台支持的模型目录"><Space wrap><strong>平台模型目录</strong><Button loading={discovery&&discovery.providerId===selected.id&&discovery.loading} disabled={busy||!selected.approved||!selected.enabled} onClick={()=>void discover(selected)}>重新拉取</Button></Space><p>{!selected.approved?'审批通过后再拉取平台目录。':discovery&&discovery.providerId===selected.id?discovery.message:'可以拉取当前密钥可见的模型，或手动添加。'}</p>
+   {discovery&&discovery.providerId===selected.id&&discovery.revision===selected.revision&&discovery.items.length>0&&<Select showSearch optionFilterProp="label" value={undefined} style={{width:'100%',maxWidth:640}} placeholder="搜索模型 ID，选择后进入配置" options={discovery.items.map(item=>({value:item.id,label:item.id,disabled:models.some(model=>model.model_name===item.id)}))} onChange={id=>{edit('model');form.setFieldsValue({name:id,model_name:id});}}/>}
+   <SupportReference value={currentDirectory?.requestId}/>
+   <p className="hint">平台目录通常不提供完整能力与上下文上限，添加时请核对模型参数；拉取目录不会自动发布模型。</p>
+  </section>}
   {busy&&<p role="status" className="subtle">正在处理，请稍候…</p>}
   {error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
   <div className={styles.checkSummary}><strong>平台连接检查</strong>{selected&&checkView(connectionChecks[checkKey(currentIdentityEpoch(),selected)])}<p>以下为本页会话记录，仅对应当前配置；刷新页面后不保留。</p></div>
   <div className={styles.modelHeading}><h3>平台下的模型 <span>{models.length}</span></h3><p>连接测试检查平台服务；测试推理由你填写内容并主动发送到所选模型。</p></div>
   {modelsError&&<Alert type="error" message="模型读取失败" description={modelsError} action={<Button onClick={()=>void choose(selected)} loading={loading}>重试读取模型</Button>}/>}
-  <Table<Json> loading={loading} rowKey="id" dataSource={models} pagination={false} scroll={{x:900}} locale={{emptyText:modelsError?'读取失败，请重试':loading?'正在读取模型…':<div className={styles.modelEmpty}><h3>此平台还没有模型</h3><p>添加模型后，可设置工作空间使用范围并测试推理。</p>{selected.can_manage&&<Button type="primary" disabled={busy} onClick={()=>edit('model')}>添加第一个模型</Button>}</div>}} columns={[
+  <Table<Json> loading={loading} rowKey="id" dataSource={models} pagination={false} scroll={{x:900}} locale={{emptyText:modelsError?'读取失败，请重试':loading?'正在读取模型…':<div className={styles.modelEmpty}><h3>此平台还没有模型</h3><p>添加模型后，可设置工作空间使用范围并测试推理。</p>{selected.can_manage&&<Button type="primary" disabled={busy} onClick={addModel}>添加第一个模型</Button>}</div>}} columns={[
    {title:'模型',render:(_,m)=><><strong>{m.name}</strong><small className="model-meta">{m.model_name}</small></>},
    {title:'状态与能力',render:(_,m)=><Space wrap><Tag>{m.enabled?'启用':'停用'}</Tag>{sharing(m)}{m.capabilities?.json_schema&&<Tag>结构化输出</Tag>}</Space>},
    {title:'最近推理',render:(_,m)=>checkView(inferenceChecks[checkKey(currentIdentityEpoch(),selected,m)])},
@@ -218,7 +280,7 @@ export default function ModelManagement(){
   <div className={styles.templates}>{presets.filter(p=>p.id!=='custom').map(p=><article key={p.id}><h3>{p.name}</h3><p>{p.description}</p>{(p.endpoint_notes?.length>0||p.documentation_url)&&<details><summary>地址与使用说明</summary>{p.endpoint_notes?.map((note:string,index:number)=><p key={index}>{note}</p>)}{p.documentation_url&&<a href={p.documentation_url} target="_blank" rel="noopener noreferrer">官方说明 ↗</a>}</details>}<Button onClick={()=>edit('provider',undefined,p)}>使用模板</Button></article>)}<article><h3>自定义平台</h3><p>使用兼容 OpenAI 的服务地址，自行填写平台设置。</p><Button onClick={()=>edit('provider')}>自定义配置</Button></article></div>
  </Modal>
  <Modal zIndex={modalLayers.editor} getContainer={portalContainer} focusTriggerAfterClose={false} afterClose={restoreInnerFocus} keyboard={!confirming&&!busy} closable={!confirming&&!busy} cancelButtonProps={{disabled:busy||confirming}} centered styles={{body:{maxHeight:'calc(100vh - 200px)',overflowY:'auto'}}} forceRender width={620} title={editing?`${editing.value?'编辑':'添加'}${editing.kind==='provider'?'模型平台':'模型'}`:''} open={!!editing} confirmLoading={busy} okButtonProps={{disabled:!manage}} maskClosable={false} onCancel={async()=>{const epoch=currentIdentityEpoch();if(await checkLeave()===true&&valid(epoch)){setEditing(undefined);setDirty(false);form.resetFields();}}} onOk={()=>void save()}>
-  <Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>{sharingField}{editing?.value&&!reviewer&&<p className="hint">保存修改后，配置需要重新审批才能使用。</p>}{editing?.kind==='provider'?providerFields:modelFields}</Form>{error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
+  <Form form={form} layout="vertical" onValuesChange={()=>setDirty(true)}>{sharingField}{editing?.value&&!reviewer&&<p className="hint">修改模型或平台连接设置后需要重新审批；仅替换同一平台的密钥会保留原审批状态。</p>}{editing?.kind==='provider'?providerFields:modelFields}</Form>{error&&<Alert type="error" message={errorTitle} description={<>{error}<SupportReference value={failure?.request_id}/></>}/>}
  </Modal>
  </div>;
 }

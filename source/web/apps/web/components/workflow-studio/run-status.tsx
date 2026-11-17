@@ -10,6 +10,8 @@ const messages: Record<string, string> = {
 };
 /** Display product status only. Mutation controls require the server's exact action capability. */
 export function RunStatus({ run }: { run: StudioRun }) {
-  const text = messages[run.status];
+  const text = run.status === 'waiting_approval' && run.capabilities?.can_resume === true
+    ? '审批已通过。点击「继续运行」执行后续节点。'
+    : messages[run.status];
   return <>{text && <div role="status" className={run.status === 'outcome_unknown' ? styles.warning : styles.notice}>{text}</div>}{typeof run.engine?.dsl_sha256 === 'string' && <details className={styles.details}><summary>本次流程快照标识</summary><code>{run.engine.dsl_sha256}</code></details>}{run.engine?.name !== 'langgraph' && run.status === 'interrupted' && <p className={styles.hint}>这是历史运行记录。请新建一次运行以继续处理。</p>}</>;
 }

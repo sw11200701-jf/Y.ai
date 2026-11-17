@@ -5,8 +5,10 @@ import {currentIdentityEpoch,request,send,time} from '@/lib/api';
 import {errorMessage} from '@/lib/errors';
 import {PageTitle,ErrorBanner} from './shared';
 import {useSession} from './auth-gate';
+import {ApprovalReview} from './workflow-studio/run-approvals';
+import type {ApprovalInboxItem} from '@/lib/workflow/types';
 
-type Item={id:string;run_id:string;node_id:string;title:string;status:string;expires_at:string;note?:string|null;can_approve:boolean;run_status:string};
+type Item=ApprovalInboxItem;
 const statuses:Record<string,string>={pending:'待审批',approved:'已同意',rejected:'已拒绝',expired:'已过期',cancelled:'已取消'};
 export default function ApprovalInbox(){
  const {session,permissionsChecking}=useSession();
@@ -45,5 +47,5 @@ export default function ApprovalInbox(){
   }catch(e){if(current()){setItems([]);setNotes({});setError(errorMessage(e)+' 请刷新核对处理结果；系统不会自动重复提交。');}}
   finally{pending.current=false;if(current())setBusy('');}
  }
- return <><PageTitle eyebrow="APPROVALS" title="待我审批" description="逐项处理指定给当前账号的审批。全部同意后，由发起人在运行记录中继续。" action={<Button loading={loading} disabled={Boolean(busy)||!allowed} onClick={()=>void load()}>刷新审批</Button>}/><ErrorBanner error={error}/>{!allowed?<Alert type="info" message="当前账号没有审批指定运行的权限"/>:items.length?<div className="two-column equal">{items.map(item=><section className="panel" key={item.id}><div className="panel-heading"><h2>{item.title}</h2><Tag>{statuses[item.status]||'状态待确认'}</Tag></div><p className="subtle">运行 {item.run_id}<br/>节点 {item.node_id}<br/>有效至 {time(item.expires_at)}</p>{item.note&&<p>处理说明：{item.note}</p>}{item.can_approve===true&&item.status==='pending'?<><Input.TextArea aria-label={`审批说明：${item.title}`} value={notes[item.id]||''} maxLength={500} rows={2} disabled={Boolean(busy)} onChange={event=>setNotes(value=>({...value,[item.id]:event.target.value}))}/><Space style={{marginTop:12}}><Button type="primary" loading={busy===item.id} disabled={Boolean(busy)} onClick={()=>void decide(item,'approve')}>同意</Button><Button danger disabled={Boolean(busy)} onClick={()=>void decide(item,'reject')}>拒绝</Button></Space></>:item.status==='pending'?<p className="hint">本项当前不可处理，请刷新检查运行状态或有效期。</p>:null}</section>)}</div>:<section className="panel"><Empty description={loading?'正在读取审批':'暂无当前账号的审批事项'}/></section>}</>;
+ return <><PageTitle eyebrow="APPROVALS" title="待我审批" description="逐项处理指定给当前账号的审批。全部同意后，由发起人在运行记录中继续。" action={<Button loading={loading} disabled={Boolean(busy)||!allowed} onClick={()=>void load()}>刷新审批</Button>}/><ErrorBanner error={error}/>{!allowed?<Alert type="info" message="当前账号没有审批指定运行的权限"/>:items.length?<div className="two-column equal">{items.map(item=><section className="panel" key={item.id}><div className="panel-heading"><h2>{item.title}</h2><Tag>{statuses[item.status]||'状态待确认'}</Tag></div><p className="subtle">运行 {item.run_id}<br/>节点 {item.node_id}<br/>有效至 {time(item.expires_at)}</p><ApprovalReview review={item.review_context}/>{item.note&&<p>处理说明：{item.note}</p>}{item.can_approve===true&&item.status==='pending'?<><Input.TextArea aria-label={`审批说明：${item.title}`} value={notes[item.id]||''} maxLength={500} rows={2} disabled={Boolean(busy)} onChange={event=>setNotes(value=>({...value,[item.id]:event.target.value}))}/><Space style={{marginTop:12}}><Button type="primary" loading={busy===item.id} disabled={Boolean(busy)} onClick={()=>void decide(item,'approve')}>同意</Button><Button danger disabled={Boolean(busy)} onClick={()=>void decide(item,'reject')}>拒绝</Button></Space></>:item.status==='pending'?<p className="hint">本项当前不可处理，请刷新检查运行状态或有效期。</p>:null}</section>)}</div>:<section className="panel"><Empty description={loading?'正在读取审批':'暂无当前账号的审批事项'}/></section>}</>;
 }

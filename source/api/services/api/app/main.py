@@ -1,3 +1,4 @@
+import asyncio
 import importlib
 import logging
 import os
@@ -26,6 +27,8 @@ async def lifespan(app):
     from app.secrets import validate_master_key_configuration
     validate_master_key_configuration()
     init_db()
+    from app.api_documentation import initialize_permissions
+    initialize_permissions()
     from app.workspace_logs import init_logs
     init_logs()
     from app.knowledge.slicing_doc_conversion import configure as configure_doc_converter
@@ -64,8 +67,14 @@ async def lifespan(app):
             register_local_adapters(doc_converter=convert_doc)
         logging.getLogger("uvicorn.error").info("Office original upload enabled: %s", ",".join(sorted(office_formats)))
     await scheduler.start()
-    yield
-    await scheduler.stop()
+    from app.workflow_events import dispatch_loop
+    events = asyncio.create_task(dispatch_loop(scheduler))
+    try:
+        yield
+    finally:
+        events.cancel()
+        await asyncio.gather(events, return_exceptions=True)
+        await scheduler.stop()
 
 app = FastAPI(title="Yai", version="2.0.0", lifespan=lifespan)
 from app.machine_auth import RuntimeBodyLimitMiddleware
@@ -172,6 +181,8 @@ from app.execution.curl_api import router as curl_router
 app.include_router(curl_router, prefix="/api/v1")
 from app.execution.resource_catalog import router as resource_catalog_router
 app.include_router(resource_catalog_router, prefix="/api/v1")
+from app.workflow_events import router as workflow_event_router
+app.include_router(workflow_event_router, prefix="/api/v1")
 app.include_router(runner_router, prefix="/api/v1")
 if settings.application_api_enabled:
     from app.application_runtime import configure as configure_application_runtime
@@ -244,5 +255,7 @@ from app.platform_api import manage as platform_management_router,runtime as pla
 from app import platform_publications, platform_resources, platform_space_roles, platform_files, platform_knowledge, platform_database, platform_contract
 app.include_router(platform_management_router,prefix="/api/v1")
 app.include_router(platform_runtime_router,prefix="/api/platform/v1")
+from app.api_documentation import router as api_documentation_router
+app.include_router(api_documentation_router,prefix="/api/v1")
 from app.resource_policy import router as resource_policy_router
 app.include_router(resource_policy_router,prefix="/api/v1")

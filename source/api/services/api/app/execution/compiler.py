@@ -212,7 +212,17 @@ class ProductCompiler:
                 legacy = GraphRuntime(request=self.request, run=run, context=execution.context, session=execution.session, invoke=execution.invoke, event=lambda *args: emit(execution.session, execution.run_id, execution.context, *args), persist=lambda: None)
                 # One business dispatch only. Structured control and Agent calls are
                 # handled by native graph nodes below, never legacy execute().
-                if node.type=='document_generate':
+                if node.type == "event_emit":
+                    from app.workflow_events import enqueue_event
+                    result, selected = enqueue_event(execution, node, values, run), None
+                elif node.type == "trigger":
+                    event = run.get("workflow_event")
+                    if event is None or event["event_id"] != node.config["event_id"]:
+                        raise AppError("EVENT_ENTRY_REQUIRED", "此流程由对应事件启动", 422)
+                    result = {key: event[key] for key in ("event_id", "occurrence_id", "source_run_id")}
+                    result["payload"] = deepcopy(local["pool"]["inputs"])
+                    selected = None
+                elif node.type=='document_generate':
                     wrapped=await execution.invoke('app.reporting.document_nodes','execute_node',node_type=node.type,config=service_config(node),inputs=values,run_id=execution.run_id)
                     result,selected=wrapped['outputs'],None
                     from app.reporting.completed_documents import artifact_receipt

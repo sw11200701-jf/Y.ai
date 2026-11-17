@@ -15,6 +15,7 @@ CATALOG={
 }
 CATALOG.update({"page.applications":"对外应用 · 页面访问","applications.read":"对外应用 · 查看","applications.manage":"对外应用 · 管理","applications.publish":"对外应用 · 发布固定版本","applications.keys.manage":"对外应用 · 管理客户端与Key","applications.records.read":"对外应用 · 安全调用记录","applications.runs.control":"对外应用 · 控制运行"})
 CATALOG.update({'chunker.config.view':'知识切片配置 · 查看目录','chunker.config.read':'知识切片配置 · 读取内容','chunker.config.manage':'知识切片配置 · 管理','platform.keys.manage':'平台 API · 管理本人凭据','platform.keys.admin':'平台 API · 管理空间凭据','spaces.manage':'空间 · 管理成员与授权','platform.api.publish':'平台 API · 配置发布','resources.execute':'资源 · 独立执行授权'})
+CATALOG.update({'api.docs.platform':'接口文档 · 平台 API','api.docs.applications':'接口文档 · 应用 API','api.docs.models':'接口文档 · 模型平台管理 API'})
 ALL=set(CATALOG)
 MEMBER={"page.workbench","page.ai","page.knowledge","page.database","page.plugins","page.runs","page.applications","applications.read"}
 DEFAULTS={"member":MEMBER,"admin":MEMBER|{"page.accounts","accounts.manage","chunker.config.view"},"super_admin":ALL}
@@ -125,10 +126,11 @@ def route_permissions(path,method):
         return [("page.ai","page.workbench","page.knowledge")]
     if path in ("/api/v1/capabilities","/api/v1/workflows/node-registry"):return []
     if (path,method) in {("/api/v1/workspace-logs","GET"),("/api/v1/workspace-logs/client-error","POST")}:return []
-    if path.startswith(("/docs","/redoc","/openapi.json")):return [tuple("page."+v for v in ("workbench","ai","knowledge","plugins","runs","accounts","roles"))]
+    if path.startswith(("/docs","/redoc","/openapi.json")):return [('api.docs.platform',),('api.docs.applications',),('api.docs.models',)]
     if not path.startswith("/api/v1/"):return [("__unclassified__",)]
     parts=path[len('/api/v1/'):].strip('/').split('/');head=parts[0]
     if head=="auth":return []
+    if head=='api-documentation':return [('api.docs.platform','api.docs.applications','api.docs.models')]
     if head=="platform":
         if len(parts)>1 and parts[1]=='assets':return [('page.ai','page.workbench')]
         return [("platform.keys.manage","platform.keys.admin","spaces.manage")]

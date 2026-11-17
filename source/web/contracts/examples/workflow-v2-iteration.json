@@ -83,7 +83,7 @@
           ]
         },
         "max_iterations": 3,
-        "timeout_seconds": 1
+        "timeout_seconds": 30
       },
       "inputs": {
         "items": [

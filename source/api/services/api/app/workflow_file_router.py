@@ -18,8 +18,9 @@ async def read(file):
     return value
 
 @router.post('/workflows/file-preview')
-async def preview(file: UploadFile = File(...), session=Depends(get_session), context=Depends(get_context)):
-    return service.preview(await read(file), file.filename or '', session, context)
+async def preview(file: UploadFile = File(...), archive_entry: str | None = Form(None, max_length=400),
+                  session=Depends(get_session), context=Depends(get_context)):
+    return service.preview(await read(file), file.filename or '', session, context, archive_entry=archive_entry)
 
 @router.get('/workflows/file-resources')
 def resources(session=Depends(get_session), context=Depends(get_context)):
@@ -28,7 +29,8 @@ def resources(session=Depends(get_session), context=Depends(get_context)):
 @router.post('/workflows/file-confirm')
 async def confirm(file: UploadFile = File(...), preview_token: str = Form(..., max_length=4000), source_hash: str = Form(..., max_length=64),
     idempotency_key: str = Form(..., min_length=1, max_length=100), binding_resolutions: str = Form('[]', max_length=100000),
-    name: str | None = Form(None, max_length=200), session=Depends(get_session), context=Depends(get_context)):
+    name: str | None = Form(None, max_length=200), archive_entry: str | None = Form(None, max_length=400),
+    save_migration: bool = Form(False), session=Depends(get_session), context=Depends(get_context)):
     try: selections = json.loads(binding_resolutions)
     except (ValueError, RecursionError): raise AppError('INVALID_BINDING', '资源选择格式无效', 422) from None
     content = await read(file)
@@ -40,13 +42,24 @@ async def confirm(file: UploadFile = File(...), preview_token: str = Form(..., m
     def persist():
         with SessionLocal() as isolated:
             try:
-                result = service.confirm(content, filename, preview_token, source_hash, idempotency_key, selections, name, isolated, current)
+                result = service.confirm(content, filename, preview_token, source_hash, idempotency_key, selections, name,
+                                         isolated, current, archive_entry=archive_entry, save_migration=save_migration)
                 isolated.commit()
                 return result
             except BaseException:
                 isolated.rollback()
                 raise
     return await run_in_threadpool(persist)
+
+
+class MigrationReview(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    expected_graph_sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+@router.post('/workflows/{workflow_id}/migration-complete')
+def complete_migration(workflow_id: str, body: MigrationReview, session=Depends(get_session), context=Depends(get_context)):
+    return service.complete_migration(workflow_id, body.expected_graph_sha256, session, context)
 
 class ExportBody(BaseModel):
     model_config = ConfigDict(extra='forbid')

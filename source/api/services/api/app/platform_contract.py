@@ -46,10 +46,22 @@ def contract(app):
 
 @manage.get('/platform/contract', summary='下载平台 API 的 OpenAPI JSON')
 def download_contract(request: Request, session=Depends(get_session)):
-    _human(request, session, 'platform.directory')
+    _human(request, session, 'api.docs.platform')
     return JSONResponse(contract(request.app), headers={'Content-Disposition': 'attachment; filename="yai-platform-openapi.json"'})
 
 
 @runtime.get('/openapi.json', summary='读取平台 API 的 OpenAPI JSON')
-def read_contract(request: Request):
+def read_contract(request: Request, session=Depends(get_session)):
+    from app.platform_api import token_state, current_scope
+    from app.errors import AppError
+    token, _, _ = token_state(session, request.state.platform_token_id)
+    visible = False
+    for grant in token['spaces']:
+        try:
+            permissions = current_scope(session, request.state.platform_token_id, grant['workspace_id'])[3]
+            visible = visible or 'api.docs.platform' in permissions
+        except AppError:
+            continue
+    if not visible:
+        raise AppError('PERMISSION_DENIED', '没有平台接口文档阅读权限', 403)
     return contract(request.app)

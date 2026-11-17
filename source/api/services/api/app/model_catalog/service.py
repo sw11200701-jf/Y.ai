@@ -72,10 +72,12 @@ def _sharing_view(value, kind, can_manage=True):
 
 
 def provider_view(value, can_manage=True):
+    from .credentials import view as credential_view
     keys = ('id', 'name', 'protocol', 'preset', 'base_url', 'auth_type', 'timeout_seconds',
             'allow_private_network', 'enabled', 'revision', 'created_at', 'updated_at')
     return {**{key: value[key] for key in keys}, **_sharing_view(value, PROVIDER, can_manage),
-            'has_key': bool(value.get('secret_ref')), 'source': 'managed'}
+            'has_key': bool(value.get('secret_ref')), 'source': 'managed',
+            'credential': credential_view(value, can_manage)}
 
 
 def model_view(value, provider, can_manage=True):
@@ -136,9 +138,18 @@ def credential_changes(body, old=None):
     auth = values.get('auth_type', old.get('auth_type'))
     if auth == 'none' and (raw or ref):
         raise AppError('VALIDATION_ERROR', '无密钥认证需要明确清除已有密钥', 422)
-    if auth == 'api_key' and not (raw or ref):
+    if auth == 'api_key' and not (raw or ref) and values.get('enabled', old.get('enabled', True)):
         raise AppError('MODEL_CREDENTIAL_MISSING', '密钥认证平台需要配置密钥', 409)
-    if raw:
+    same_key = False
+    if raw and ref:
+        from app.secrets import read_secret
+        import hmac
+        try:
+            existing = read_secret(ref)
+            same_key = isinstance(existing, str) and hmac.compare_digest(raw.encode(), existing.encode())
+        except Exception:
+            pass  # A supplied replacement can repair an unreadable current credential.
+    if raw and not same_key:
         from app.secrets import store_secret
         ref = new_id('model_credential')
         try:
@@ -146,6 +157,17 @@ def credential_changes(body, old=None):
         except Exception:
             raise AppError('MODEL_CREDENTIAL_MISSING', '密钥加密保存失败，配置未更新', 503) from None
     values['secret_ref'] = ref
+    if same_key:
+        from .credentials import metadata
+        values['credential'] = {**(old.get('credential') or metadata(raw, ref, {})), 'last_operation': 'unchanged'}
+    if ref != old.get('secret_ref'):
+        from .credentials import metadata
+        values['credential'] = metadata(raw, ref, old)
+        values['credential']['last_operation'] = 'replaced' if ref and old.get('secret_ref') else 'created' if ref else 'cleared'
+        retired = list(old.get('retired_secret_refs', []))
+        if old.get('secret_ref'):
+            retired.append(old['secret_ref'])
+        values['retired_secret_refs'] = list(dict.fromkeys(retired))
     return values
 
 
@@ -229,7 +251,12 @@ def create_provider(session, context, body):
     values.update(credential_changes(complete))
     values.update(sharing)
     values['id'] = new_id('mp')
-    return provider_view(insert(session, context, PROVIDER, values))
+    try:
+        return provider_view(insert(session, context, PROVIDER, values))
+    except Exception:
+        from .credentials import discard_uncommitted
+        discard_uncommitted(session, values.get('secret_ref'))
+        raise
 
 
 def update_provider(session, context, identifier, body):
@@ -243,10 +270,22 @@ def update_provider(session, context, identifier, body):
             raise AppError('MODEL_VISIBILITY_SEPARATE', '请单独提交可用范围变更', 422)
         return provider_view(_request_visibility(session, context, row, previous, body.visibility, body.expected_revision))
     _private_network(context, body.allow_private_network)
-    changes = {**credential_changes(body, previous), **_after_edit(context, previous, PROVIDER)}
-    value = replace(session, context, row, previous, changes, body.expected_revision)
-    forget_old_secret(previous, value)
-    return provider_view(value)
+    changes = credential_changes(body, previous)
+    runtime_fields = {'base_url', 'auth_type', 'protocol', 'preset', 'timeout_seconds', 'allow_private_network', 'enabled'}
+    runtime_changed = any(key in changes and changes[key] != previous.get(key) for key in runtime_fields)
+    # Rotating a credential at the same approved endpoint must not invalidate
+    # every pinned workflow/model configuration. Runtime loads its fresh ref.
+    if runtime_changed:
+        changes.update(_after_edit(context, previous, PROVIDER))
+    try:
+        value = replace(session, context, row, previous, changes, body.expected_revision, sharing_only=not runtime_changed)
+    except Exception:
+        if changes.get('secret_ref') != previous.get('secret_ref'):
+            from .credentials import discard_uncommitted
+            discard_uncommitted(session, changes.get('secret_ref'))
+        raise
+    from .credentials import clean_retired
+    return clean_retired(session, context, identifier)
 
 
 def create_model(session, context, provider_id, body):

@@ -6,14 +6,16 @@ waiting for SQLite cannot consume the holder's commit/rollback execution slot.
 Only one DB phase per request runs at once; no Session is shared with jobs.
 """
 import anyio
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeoutError
 from fastapi.responses import JSONResponse
 from starlette.requests import Request
 from app.db import SessionLocal
 from app.auth import bind_request,refresh_request
 from app.errors import AppError
 
-MAX_REQUEST_TRANSACTIONS=16
+# The default engine pool has 15 connections including overflow. Leave room
+# for scheduler workers and recovery, which use separate sessions.
+MAX_REQUEST_TRANSACTIONS=12
 _admission=None
 _db_threads=None
 
@@ -96,7 +98,12 @@ class RequestTransactionMiddleware:
             session=await db(SessionLocal)
             request.state.db_session=session
             await prepare_open_request(request)
-            await db(_bind,request,session)
+            try:
+                await db(_bind,request,session)
+            except PoolTimeoutError:
+                # The handler has not run, so the client can retry admission.
+                await close()
+                return await _busy(request)(scope,receive,send)
             downstream_receive=receive
             if hasattr(request,'_body'):
                 # prepare_open_request has consumed bounded JSON for the user

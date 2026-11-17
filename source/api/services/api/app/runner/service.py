@@ -129,7 +129,7 @@ class RunScheduler:
         async with self.admission_lock:
             return await self._submit(request, context, session)
 
-    async def _submit(self, request: RunCreate, context, session, *, frozen_agents=None, semantic_plan=None, builtin_snapshot=None, application=None, prepared_message=None, proposed_run_id=None, commit=True, enqueue=True):
+    async def _submit(self, request: RunCreate, context, session, *, frozen_agents=None, semantic_plan=None, builtin_snapshot=None, application=None, prepared_message=None, proposed_run_id=None, commit=True, enqueue=True, event_metadata=None):
         from app.rbac import require_any_permission,RUN_PERMISSIONS
         require_any_permission(context,session,RUN_PERMISSIONS)
         from app.resource_policy import require_execute, require_run_entry
@@ -196,6 +196,11 @@ class RunScheduler:
         elif workflow.mode == "model" and application is None and context.principal_type!='platform' and not (from_published_workflow and workflow.schemaVersion == "2.0"):
             raise AppError("VALIDATION_ERROR", "Model mode requires a configured agent planner; direct workflows use demo mode")
         ordered = validate_workflow(workflow)
+        event_entry = next((node for node in ordered if node.type == "trigger"), None)
+        if event_entry and (not event_metadata or event_entry.config["event_id"] != event_metadata["event_id"]):
+            raise AppError("EVENT_ENTRY_REQUIRED", "此流程由对应的事件启动", 422)
+        if event_metadata and (event_entry is None or not from_published_workflow):
+            raise AppError("EVENT_RECEIVER_CHANGED", "事件入口已停用", 409)
         if any(node.type in {"query","calculate","chart","report"} for node in ordered) and request.query.entity not in context.allowed_entities:
             raise AppError("CONNECTION_BLOCKED","当前账号没有请求的财务业务范围",403)
         selected_nodes = ordered
@@ -235,6 +240,8 @@ class RunScheduler:
                     raise AppError("INVALID_BINDING", "Tool/version is unavailable")
         run = Run(id=proposed_run_id or new_id("run"), status="queued", mode=workflow.mode, created_at=utc_now(), updated_at=utc_now(), request=request)
         payload = run.model_dump(mode="json")
+        if event_metadata:
+            payload["workflow_event"] = event_metadata
         if context.principal_type=='human' and request.workflow is not None and request.workflow.id:
             payload['source_resource_refs']=[{'kind':'workflow','resource_id':request.workflow.id}]
         if context.principal_type=='human' and request.agent_id and scoped_config.get('main_workflow_id'):

@@ -33,8 +33,10 @@ def run_approvers(session: Session = Depends(get_session), context: BusinessCont
 
 @router.get("/approvals")
 def approval_inbox(status: Literal["pending","approved","rejected","expired","all"]="pending", session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
+    from app.approval_review import add_review_context
     from app.execution.approvals import approval_inbox as get_inbox
-    return get_inbox(session, context, status)
+    inbox = get_inbox(session, context, status)
+    return {**inbox, "items": add_review_context(session, context, inbox["items"])}
 
 @router.get("/workflows/node-registry")
 def registry():
@@ -123,9 +125,16 @@ def save_node_settings(workflow_id: str, body: NodeSettingsSave, context: Busine
     return persist(context,workflow_id=workflow_id,node_settings=body,expected=body.expected_graph_sha256)
 
 @router.get("/runs")
-def runs(session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
+def runs(
+    workflow_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,160}$"),
+    agent_id: str | None = Query(None, pattern=r"^[A-Za-z0-9_-]{1,160}$"),
+    session: Session = Depends(get_session),
+    context: BusinessContext = Depends(get_context),
+):
     from app.execution.run_directory import directory
-    return {"items":directory(session,context)}
+    if workflow_id and agent_id:
+        raise AppError("RUN_LIST_SCOPE_INVALID", "请选择一个工作流或智能体查看运行", 422)
+    return {"items": directory(session, context, workflow_id=workflow_id, agent_id=agent_id)}
 
 @router.post("/runs", status_code=202)
 async def create_run(body: RunCreate, request: Request, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
@@ -148,8 +157,10 @@ def run_detail(run_id: str, session: Session = Depends(get_session), context: Bu
 
 @router.get("/runs/{run_id}/state")
 async def run_state(run_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
+    from app.approval_review import add_review_context
     from app.execution.runtime import state_view
-    return await state_view(session, context, run_id)
+    state = await state_view(session, context, run_id)
+    return {**state, "approvals": add_review_context(session, context, state["approvals"])}
 
 @router.post("/runs/{run_id}/resume")
 async def resume_run(run_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
@@ -163,8 +174,10 @@ class ApprovalDecision(BaseModel):
 
 @router.get("/runs/{run_id}/approvals")
 def approvals(run_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
+    from app.approval_review import add_review_context
     from app.execution.approvals import list_approvals, public_approval
-    return {"items": [public_approval(row) for row in list_approvals(session, context, run_id)]}
+    items = [public_approval(row) for row in list_approvals(session, context, run_id)]
+    return {"items": add_review_context(session, context, items)}
 
 @router.post("/runs/{run_id}/approvals/{approval_id}/decision")
 def decision(run_id: str, approval_id: str, body: ApprovalDecision, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):

@@ -9,7 +9,7 @@ import { RunApprovals } from './run-approvals';
 import styles from './studio.module.css';
 
 const epoch = () => typeof currentIdentityEpoch === 'function' ? currentIdentityEpoch() : 0;
-/** Same-user inbox metadata only. Never load another executor's private run/state/trace. */
+/** Use only the assigned approval projection for the current user. */
 export function ApprovalInbox({ open, container, onClose, onDecided }: { open: boolean; container: () => HTMLElement; onClose: () => void; onDecided: (runId: string) => void }) {
   const [items, setItems] = useState<ApprovalInboxItem[]>([]); const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [busy, setBusy] = useState(false);
   const ticket = useRef(0); const lock = useRef(false); const alive = useRef(true); const isOpen = useRef(open); isOpen.current = open;

@@ -9,8 +9,9 @@ import {ErrorBanner,PageTitle} from './shared';
 import SpaceRoleEditor from './space-role-editor';
 
 function PlatformApiGuide(){
+ const {session}=useSession();
  return <section className="panel" aria-label="平台接口文档">
-  <div className="panel-heading"><h2>平台接口文档</h2><Button href="/api/v1/platform/contract">下载 OpenAPI JSON</Button></div>
+  <div className="panel-heading"><h2>平台接口文档</h2>{hasPermission(session.user,'api.docs.platform')?<Space wrap><Button href="/?page=api-docs">打开接口文档</Button><Button href="/api/v1/platform/contract">下载 OpenAPI JSON</Button></Space>:<span>完整接口文档需要管理员授予阅读权限。</span>}</div>
   <p>在服务端用平台密钥交换 15 分钟的令牌，再用 Bearer 令牌调用授权空间的接口。</p>
   <ul>
    <li>工作流、Agent · 在资源的「API 接入配置」发布固定版本，调用后使用运行编号查询结果。</li>

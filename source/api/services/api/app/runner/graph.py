@@ -8,7 +8,7 @@ from app.runner.variables import references, NAME, check_variable, validate_json
 
 TERMINALS={"end","output","answer"}
 TRIGGERS={"trigger_text","trigger_image","trigger_audio","trigger_file","trigger_mixed"}
-STARTS={"start","input"}|TRIGGERS
+STARTS={"start","input","trigger"}|TRIGGERS
 def invalid(message, rule="graph", *, node_id=None):
     issue = {"rule": rule, "message": message}
     if node_id is not None:
@@ -59,6 +59,8 @@ def validate_graph(workflow,depth=0,scope=None):
     if legacy_starts and (len(starts)!=1 or len(legacy_starts)!=1):invalid("旧版开始或输入节点不能和消息触发节点混用", "mixed_entries")
     if len({n.type for n in starts})!=len(starts):invalid("同一种消息类型只能设置一个触发入口", "duplicate_entry")
     if depth and any(n.type in TRIGGERS for n in starts):invalid("循环或迭代子流程需要开始或输入节点作为入口", "subflow_entry")
+    if any(n.type == "trigger" for n in starts) and depth:
+        invalid("事件触发只能作为独立流程的入口", "subflow_entry")
     start_ids={n.id for n in starts}
     if not any(n.type in TERMINALS for n in workflow.nodes): invalid("请添加至少一个终端输出节点", "missing_terminal")
     indegree={key:len(v) for key,v in incoming.items()}

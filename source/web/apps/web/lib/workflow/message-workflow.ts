@@ -1,4 +1,5 @@
 import { emptyMessage, messageKinds, toMessageEnvelope } from './messages';
+import {difyFileInputs} from './dify-files';
 import type { MessageDraft, MessageKind, NodeRegistry, WorkflowDefinition } from './types';
 export function newMessageWorkflow(registry:NodeRegistry,kind:MessageKind):WorkflowDefinition {
  const entry=registry.items.find(node=>node.type===`trigger_${kind}`&&node.status==='supported'),output=registry.items.find(node=>node.type==='output'&&node.status!=='unavailable'),label=messageKinds.find(item=>item.type===kind)?.label;
@@ -20,6 +21,7 @@ export function workflowTestInputLayout(workflow:WorkflowDefinition,message:Mess
  const useMessage=typed.length>0||(embedded&&workflow.ui?.field_contract!=='business_v1');
  const entry=typed.find(node=>node.type===`trigger_${message.type}`);
  const fields=entry?[String(entry.config?.message_field||'text'),String(entry.config?.attachments_field||'attachment_ids')]:[];
+ fields.push(...difyFileInputs(workflow).map(field=>field.name));
  const schema=workflow.input_schema||{type:'object',properties:{}};
  return {useMessage,schema:{...schema,properties:Object.fromEntries(Object.entries(schema.properties||{}).filter(([name])=>!fields.includes(name))),
    ...(Array.isArray(schema.required)?{required:schema.required.filter(name=>!fields.includes(name))}:{})}};

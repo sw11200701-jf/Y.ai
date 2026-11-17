@@ -51,6 +51,7 @@ const Roles = deferPage(() => import('./roles'));
 const BuiltinAgents = deferPage(() => import('./builtin-agents'));
 const ModelManagement = deferPage(() => import('./model-management'));
 const PlatformAccess = deferPage(() => import('./platform-access'));
+const ApiDocumentation = deferPage(() => import('./api-documentation'));
 const AssetApiAccess = deferPage(() => import('./asset-api-access'));
 const WorkspaceLogs = deferPage(() => import('./workspace-logs'));
 const pageModules = {
@@ -67,6 +68,7 @@ const pageModules = {
   'chunker-settings': BuiltinAgents.preload,
   'models': ModelManagement.preload,
   'platform-access': PlatformAccess.preload,
+  'api-docs': ApiDocumentation.preload,
   'asset-api': AssetApiAccess.preload,
   'workspace-logs': WorkspaceLogs.preload,
 };
@@ -83,6 +85,7 @@ const pages = [
   { id: 'runs', group: resourcesGroup,  title: menuLabels.runs, icon: <FileTextOutlined /> },
   { id: 'approvals', group: resourcesGroup,  title: menuLabels.approvals, icon: <SafetyCertificateOutlined /> },
   {id: 'platform-access', group: adminGroup, title:'平台 API 与空间',icon:<LinkOutlined/>},
+  {id: 'api-docs', group: resourcesGroup, title:'接口文档',icon:<LinkOutlined/>},
   {id: 'asset-api', group: adminGroup, title:'API 接入配置',icon:<LinkOutlined/>},
   { id: 'applications', group: adminGroup,  title: menuLabels.applications, icon: <LinkOutlined /> },
   { id: 'accounts', group: adminGroup,  title: menuLabels.accounts, icon: <UserOutlined /> },
@@ -137,7 +140,7 @@ function ConsoleBody() {
     <main className="content" tabIndex={0} aria-label={`${pages.find(p=>p.id===page)?.title||'工作空间'}内容`}>{!page||checking ? <section className="panel bootstrap-state" role="status"><span className="loading-orbit"/><h1>正在准备工作空间</h1><p>加载能力与当前账号的资源…</p></section> : error ? <Alert type="error" showIcon message="服务连接未完成" description={error} action={<Button onClick={() => void load()}>重试</Button>} /> : <>
       {permissionsChecking&&<section className="panel" role="status">正在重新确认访问权限…</section>}<div hidden={permissionsChecking} style={{display:permissionsChecking?'none':'contents'}}>
       {!allowed ? <section className="panel" role="alert"><h1>当前账号无法进入此页面</h1><p>请联系管理员调整界面权限，或从左侧选择已授权的功能。</p>{denialReference}</section> : accessLost ? <section className="panel" role="alert"><h1>当前内容已无法访问</h1><p>访问范围已变化或内容已移除，先前加载的资料已清空。</p>{denialReference}<Button onClick={()=>void navigate(page==='data'?`?page=data&section=${new URLSearchParams(location.search).get('section')==='databases'?'databases':'knowledge'}`:`?page=${page}`)}>返回列表重新加载</Button></section> : <>
-      <Fragment key={dataEpoch}><div key={page} className={fullCanvas?motion.canvasFrame:motion.pageFrame}><App key={page} component={false}><PageErrorBoundary>{page === 'workbench' && <HomeWorkspace onNavigate={navigate}/>}{page === 'finance-sample' && <Workbench onNavigate={navigate} />}{page === 'data' && <DataHub />}{page === 'plugins' && <PluginCenter />}{page === 'agents' && <Agents onNavigate={navigate} modelConfigured={!!cap?.model_configured} />}{page === 'runs' && <Runs onNavigate={navigate} />}{page === 'approvals' && <ApprovalInbox/>}{page === 'accounts' && <Accounts />}{page === 'roles' && <Roles />}{page==='chunker-settings'&&<BuiltinAgents onNavigate={navigate}/>}{page==='platform-access'&&<PlatformAccess/>}{page==='asset-api'&&<AssetApiAccess onNavigate={navigate}/>}{page === 'models' && <ModelManagement />}{page==='workspace-logs'&&<WorkspaceLogs/>}{page === 'applications' && (cap?.application_api?.enabled===true?<ApplicationApiPage />:<Alert type="info" message="API接入尚未启用"/>)}</PageErrorBoundary></App></div></Fragment></>}</div>
+      <Fragment key={dataEpoch}><div key={page} className={fullCanvas?motion.canvasFrame:motion.pageFrame}><App key={page} component={false}><PageErrorBoundary>{page === 'workbench' && <HomeWorkspace onNavigate={navigate}/>}{page === 'finance-sample' && <Workbench onNavigate={navigate} />}{page === 'data' && <DataHub />}{page === 'plugins' && <PluginCenter />}{page === 'agents' && <Agents onNavigate={navigate} modelConfigured={!!cap?.model_configured} />}{page === 'runs' && <Runs onNavigate={navigate} />}{page === 'approvals' && <ApprovalInbox/>}{page === 'accounts' && <Accounts />}{page === 'roles' && <Roles />}{page==='chunker-settings'&&<BuiltinAgents onNavigate={navigate}/>}{page==='platform-access'&&<PlatformAccess/>}{page==="api-docs"&&<ApiDocumentation/>}{page==='asset-api'&&<AssetApiAccess onNavigate={navigate}/>}{page === 'models' && <ModelManagement />}{page==='workspace-logs'&&<WorkspaceLogs/>}{page === 'applications' && (cap?.application_api?.enabled===true?<ApplicationApiPage />:<Alert type="info" message="API接入尚未启用"/>)}</PageErrorBoundary></App></div></Fragment></>}</div>
     </>}</main><footer className="footer">Yai · 智能体工作空间</footer></div>
   </div>;
 }

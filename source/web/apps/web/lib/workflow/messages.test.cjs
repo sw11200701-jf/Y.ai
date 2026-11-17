@@ -12,6 +12,19 @@ function compile(file, dependencies = {}) {
   const module = { exports: {} }; vm.runInNewContext(output, { exports: module.exports, require: key => dependencies[key] || require(key) }, { filename: file }); return module.exports;
 }
 const messages = compile(path.join(__dirname, 'messages.ts'));
+const importedFiles = compile(path.join(__dirname, 'dify-files.ts'));
+const workflowMessages = compile(path.join(__dirname, 'message-workflow.ts'), {'./messages': messages, './dify-files': importedFiles});
+test('imported file inputs stay out of generic fields and only pictures join the message envelope', () => {
+  const workflow = {input_schema:{properties:{kind:{type:'string'},packet:{type:'string'},picture:{type:'array'}},required:['kind','packet']},
+    interchange:{dify:{local_files:{packet:'document',picture:'image'}}},nodes:[{type:'document_extractor',config:{include_plain_text:true},inputs:{file_id:{$ref:'inputs.packet'}}}]};
+  const layout = workflowMessages.workflowTestInputLayout(workflow, {type:'text'});
+  assert.deepEqual(Object.keys(layout.schema.properties), ['kind']);
+  assert.equal(importedFiles.difyFileInputs(workflow)[0].textOnly, true);
+  assert.equal(importedFiles.difyFileMessage(workflow,{packet:'document_1'}), undefined);
+  const envelope = importedFiles.difyFileMessage(workflow,{packet:'document_1',picture:['attachment_1']});
+  assert.equal(envelope.type, 'mixed');
+  assert.deepEqual([...envelope.attachment_ids], ['attachment_1']);
+});
 const attachment = (id, media_kind) => ({ id, media_kind, filename: `${id}.synthetic`, mime: 'application/test', size_bytes: 128 });
 test('five message types emit controlled IDs and never raw files, paths or URLs', () => {
   const cases = [

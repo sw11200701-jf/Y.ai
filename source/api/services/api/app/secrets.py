@@ -4,10 +4,44 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import threading
+from contextlib import contextmanager
+import time
 from cryptography.fernet import Fernet
 from app.settings import settings
 
 _lock = threading.RLock()
+
+
+@contextmanager
+def vault_lock():
+    """Serialize vault read/modify/write across API and worker processes."""
+    folder = settings.data_dir / 'secrets'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with _lock, (folder / '.credentials.lock').open('a+b') as stream:
+        if os.name == 'nt':
+            import msvcrt
+            if stream.seek(0, 2) == 0:
+                stream.write(b'0'); stream.flush()
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('CREDENTIAL_STORE_BUSY') from None
+                    time.sleep(.02)
+            try:
+                yield
+            finally:
+                stream.seek(0); msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream, fcntl.LOCK_UN)
 
 def master_key_bytes():
     configured = os.environ.get("FINANCE_SECRET_KEY_FILE")
@@ -48,7 +82,7 @@ def validate_master_key_configuration():
 
 
 def store_secret(ref: str, value: str):
-    with _lock:
+    with vault_lock():
         cipher, path = _paths()
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         values = json.loads(cipher.decrypt(path.read_bytes())) if path.exists() else {}
@@ -58,14 +92,14 @@ def store_secret(ref: str, value: str):
         temp.replace(path)
 
 def read_secret(ref: str) -> str | None:
-    with _lock:
+    with vault_lock():
         cipher, path = _paths()
         return json.loads(cipher.decrypt(path.read_bytes())).get(ref) if path.exists() else None
 
 
 def delete_secret(ref: str):
     """Remove a revoked catalogue credential using the existing encrypted vault."""
-    with _lock:
+    with vault_lock():
         cipher, path = _paths()
         if not path.exists():
             return

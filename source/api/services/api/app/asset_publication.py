@@ -242,6 +242,8 @@ def publish_workflow(session, context, workflow_id, body):
         raise AppError("WORKFLOW_REVISION_CONFLICT", "流程已更新，请重新读取后发布", 409)
     snapshot = clean(value)
     validate_workflow(WorkflowDefinition.model_validate(snapshot))
+    from app.workflow_events import validate_bindings
+    validate_bindings(session, context, snapshot, published=True)
     pin_agents(session, context, snapshot)
     return record(session, context, row, body, current, version=(current["version"] if current else 0) + 1, workflow=snapshot)
 

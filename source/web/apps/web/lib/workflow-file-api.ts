@@ -1,15 +1,15 @@
 import {currentIdentityEpoch,request} from './api';
-import {bindingProblems,type FileBindings,type FileDiagnostic,type WorkflowFilePreview} from './workflow-file-view';
+import {bindingProblems,canCreateFilePreview,type FileBindings,type FileDiagnostic,type WorkflowFilePreview} from './workflow-file-view';
 import type {WorkflowDefinition} from './workflow/types';
 import type {WorkflowFileClient} from './workflow-file-client';
 import type {FileExportPrepared} from '../components/workflow-file-export';
 
 type Diagnostic={severity:string;code:string;path:string;message:string};
-type Slot={key:string;kind:string;path:string;target_fields?:string[];required_fields?:string[]};
-type Preview={format:string;source_version:string;source_hash:string;converter_version:string;preview_token:string;expires_at:number;workflow:WorkflowDefinition|null;diagnostics:Diagnostic[];bindings:Slot[];can_confirm:boolean};
+type Slot={key:string;kind:string;path:string;target_fields?:string[];required_fields?:string[];requires_vision?:boolean};
+type Preview={format:string;source_version:string;source_hash:string;converter_version:string;preview_token:string;expires_at:number;workflow:WorkflowDefinition|null;diagnostics:Diagnostic[];bindings:Slot[];can_confirm:boolean;can_save_migration?:boolean;archive_entries?:string[];archive_entry?:string};
 type Choice={id:string;label:string;value:Record<string,unknown>};
 type CatalogResource={kind:string;resource_id:string;name:string;agent_id?:string;table_id?:string;database_id?:string;knowledge_base_id?:string;kb_id?:string;source_id?:string;status?:string};
-type Catalog={binding_protocol:string;models:{id:string;name:string;provider_name:string;config_version:string}[];tools:{plugin_version_id:string;tool_id:string;connection_id?:string|null;name:string}[];resources:CatalogResource[]};
+type Catalog={binding_protocol:string;models:{id:string;name:string;provider_name:string;config_version:string;capabilities?:{vision_profile?:unknown}}[];tools:{plugin_version_id:string;tool_id:string;connection_id?:string|null;name:string}[];resources:CatalogResource[]};
 type BindingPart={slot:Slot;field?:string;choices:Choice[]};
 type ImportProof={token:string;hash:string;expires:number;epoch:number;policy:number;parts:Map<string,BindingPart>};
 const previews=new WeakMap<WorkflowFilePreview,ImportProof>();
@@ -30,7 +30,7 @@ function diagnostics(items:Diagnostic[],mode:'import'|'export',format?:string):F
 });}
 function choicesFor(slot:Slot,catalog:Catalog):Choice[]{
  const make=(label:string,value:Record<string,unknown>)=>({id:JSON.stringify(value),label,value});
- if(slot.kind==='model')return catalog.models.filter(item=>validText(item.id)&&validText(item.name)&&validText(item.config_version)).map(item=>make(`${item.name} · ${item.provider_name||'可用模型'} · ${item.config_version}`,{model_config_id:item.id,model_config_version:item.config_version}));
+ if(slot.kind==='model')return catalog.models.filter(item=>validText(item.id)&&validText(item.name)&&validText(item.config_version)&&(!slot.requires_vision||!!item.capabilities?.vision_profile)).map(item=>make(`${item.name} · ${item.provider_name||'可用模型'} · ${item.config_version}`,{model_config_id:item.id,model_config_version:item.config_version}));
  if(slot.kind==='plugin')return catalog.tools.filter(item=>validText(item.plugin_version_id)&&validText(item.tool_id)).map(item=>make(item.name||'可用工具组合',{binding:{plugin_version_id:item.plugin_version_id,tool_id:item.tool_id,...(item.connection_id?{connection_id:item.connection_id}:{})}}));
  if(slot.kind==='agent')return catalog.resources.filter(item=>item.kind==='agent_version'&&item.status==='published').flatMap(version=>{const parent=catalog.resources.find(item=>item.kind==='agent'&&item.resource_id===version.agent_id);return parent?[make(`${parent.name} · 固定版本 ${version.name||version.resource_id}`,{agent_id:parent.resource_id,agent_version_id:version.resource_id})]:[];});
  if(slot.kind==='database')return catalog.resources.filter(item=>item.kind==='data_table_version').flatMap(version=>{const table=catalog.resources.find(item=>item.kind==='data_table'&&item.resource_id===version.table_id),database=catalog.resources.find(item=>item.kind==='database'&&item.resource_id===table?.database_id);if(!table||!database)return [];const all:Record<string,string>={database_id:database.resource_id,table_id:table.resource_id,table_version_id:version.resource_id};return [make(`${database.name} / ${table.name} · ${version.name||version.resource_id}`,Object.fromEntries((slot.target_fields||[]).map(field=>[field,all[field]])))];});
@@ -43,9 +43,11 @@ function completeWorkflow(value:unknown):value is WorkflowDefinition {const item
 export const workflowFileClient:WorkflowFileClient={
  maxBytes:2*1024*1024,
  formats:[{key:'native-json',label:formatLabels['native-json'],versions:[]},{key:'native-yaml',label:formatLabels['native-yaml'],versions:[]},{key:'dify-yaml',label:'Dify DSL YAML（支持子集）',versions:['0.4.0']}],
- async preview(file,selected,signal){
+ async preview(file,selected,signal,archiveEntry){
   const epoch=currentIdentityEpoch(),policy=policyRevision;
-  const wire=await request<Preview>('/workflows/file-preview',{method:'POST',body:multipart(file),signal});
+  const data= multipart(file);
+  if(archiveEntry)data.append('archive_entry',archiveEntry);
+  const wire=await request<Preview>('/workflows/file-preview',{method:'POST',body:data,signal});
   if(!validText(wire.preview_token)||!validText(wire.source_hash)||!Array.isArray(wire.diagnostics)||!Array.isArray(wire.bindings)||!Number.isFinite(wire.expires_at))return fail();
   const parts=new Map<string,BindingPart>();
   if(wire.bindings.length){const catalog=await request<Catalog>('/workflows/file-resources',{signal});if(catalog.binding_protocol!=='workflow-file-bindings-v1'||!Array.isArray(catalog.models)||!Array.isArray(catalog.tools)||!Array.isArray(catalog.resources))return fail();
@@ -58,24 +60,29 @@ export const workflowFileClient:WorkflowFileClient={
    }}
   const report=diagnostics(wire.diagnostics,'import');
   const fieldLabels:Record<string,string>={file_ids:'文档',knowledge_base_ids:'知识库',version_ids:'固定知识版本'};
-  for(const part of parts.values())if(!part.choices.length)report.push({severity:'blocking',code:'NO_AUTHORIZED_BINDING',message:`${kindLabels[part.slot.kind]||'资源'}尚无可用的完整授权选择，不能创建草稿。`,field:part.slot.path});
+  for(const part of parts.values())if(!part.choices.length)report.push({severity:'blocking',code:'NO_AUTHORIZED_BINDING',message:`${kindLabels[part.slot.kind]||'资源'}尚无可用的授权选择，暂时无法完成映射。`,field:part.slot.path});
   const bindings=[...parts].map(([key,part])=>({key,kind:part.slot.kind,label:`${kindLabels[part.slot.kind]||'资源映射'}${part.field?' · '+(fieldLabels[part.field]||part.field):''} · ${part.slot.path}`,required:!part.field||!!part.slot.required_fields?.includes(part.field),multiple:!!part.field,choices:part.choices.map(item=>({id:item.id,label:item.label}))}));
   const workflow=wire.workflow;
   const result:WorkflowFilePreview={token:wire.preview_token,inputHash:wire.source_hash,formatLabel:formatLabels[wire.format]||'未识别格式',versionLabel:wire.source_version||'未知版本',name:workflow?.name||'导入的工作流',nodeCount:workflow?.nodes?.length||0,edgeCount:workflow?.edges?.length||0,nodes:(workflow?.nodes||[]).map((node,index)=>({id:`节点 ${index+1}`,label:node.ui?.label||node.title||`节点 ${index+1}`,typeLabel:nodeTypeLabels[node.type]||node.type})),diagnostics:report,bindings,canCreate:!!workflow&&!report.some(item=>item.severity==='blocking')&&(wire.can_confirm||wire.bindings.length>0)};
+  result.canSaveMigration=!!workflow&&wire.can_save_migration===true;
+  if(Array.isArray(wire.archive_entries)&&wire.archive_entries.every(validText))result.archiveEntries=wire.archive_entries;
+  if(validText(wire.archive_entry))result.archiveEntry=wire.archive_entry;
   if(Object.keys(selected).length&&bindingProblems(bindings,selected).length)result.canCreate=false;
   if(epoch!==currentIdentityEpoch()||policy!==policyRevision)throw new DOMException('身份或权限已变化','AbortError');
   previews.set(result,{token:wire.preview_token,hash:wire.source_hash,expires:wire.expires_at,epoch,policy,parts});return result;
  },
- async confirm(file,preview,bindings,name,key){
+ async confirm(file,preview,bindings,name,key,saveMigration=false){
   const proof=previews.get(preview);if(!proof||proof.epoch!==currentIdentityEpoch()||proof.policy!==policyRevision||proof.expires*1000<=Date.now())throw Error('预览已失效，请重新检查资源映射后确认。');
-  if(!preview.canCreate||preview.diagnostics.some(item=>item.severity==='blocking')||bindingProblems(preview.bindings,bindings).length||Object.keys(bindings).some(key=>!proof.parts.has(key)))throw Error('资源映射不完整或不在当前受权目录中，请重新检查。');
+  if(saveMigration ? !preview.canSaveMigration : (!canCreateFilePreview(preview,bindings)||Object.keys(bindings).some(key=>!proof.parts.has(key))))throw Error('导入条件尚未满足，请重新检查文件。');
   const targets=new Map<string,{key:string;kind:string;target:Record<string,unknown>}>();
-  for(const [key,part] of proof.parts){const value=bindings[key];let target=targets.get(part.slot.key);if(!target){target={key:part.slot.key,kind:part.slot.kind,target:{}};targets.set(part.slot.key,target);}
+  for(const [key,part] of saveMigration ? [] : proof.parts){const value=bindings[key];let target=targets.get(part.slot.key);if(!target){target={key:part.slot.key,kind:part.slot.kind,target:{}};targets.set(part.slot.key,target);}
    if(part.field){if(!Array.isArray(value)||value.some(id=>!part.choices.some(choice=>choice.id===id)))throw Error('资源选择已失效，请重新检查。');target.target[part.field]=value;}
    else{const choice=part.choices.find(item=>item.id===value);if(!choice)throw Error('资源选择已失效，请重新检查。');Object.assign(target.target,choice.value);}
   }
   const resolutions=[...targets.values()];
   const body=multipart(file);body.append('preview_token',proof.token);body.append('source_hash',proof.hash);body.append('idempotency_key',key);body.append('binding_resolutions',JSON.stringify(resolutions));body.append('name',name);
+  if(preview.archiveEntry)body.append('archive_entry',preview.archiveEntry);
+  if(saveMigration)body.append('save_migration','true');
   try{const result=await request<{workflow:WorkflowDefinition}>('/workflows/file-confirm',{method:'POST',body});if(!completeWorkflow(result.workflow))return fail();return result.workflow;}
   catch(error){const value=error as {details?:{diagnostics?:Diagnostic[]};fileDiagnostics?:FileDiagnostic[]};if(Array.isArray(value.details?.diagnostics))value.fileDiagnostics=diagnostics(value.details!.diagnostics!,'import');throw error;}
  },

@@ -17,9 +17,9 @@ export default function WorkflowFileTools({mode,client,workflow,savedWorkflow,be
  const current=(ticket:number,epoch:number)=>alive.current&&generation.current===ticket&&currentIdentityEpoch()===epoch;
  return <>
   {mode==='import'&&<WorkflowFileImport open maxBytes={client.maxBytes} onClose={clear} beforeCreate={beforeCreate}
-   onPreview={async(file,signal)=>{selected.current=file;const ticket=generation.current,epoch=currentIdentityEpoch();const value=await client.preview(file,{},signal);if(!current(ticket,epoch)||selected.current!==file)throw new DOMException('预览已失效','AbortError');return value;}}
-   onCheck={async(preview,bindings,signal)=>{const file=selected.current;if(!file)throw Error('请重新选择并检测文件。');const ticket=generation.current,epoch=currentIdentityEpoch();const value=await client.preview(file,bindings,signal);if(!current(ticket,epoch)||selected.current!==file)throw new DOMException('预览已失效','AbortError');if(value.inputHash!==preview.inputHash)throw Error('文件检查结果已变化，请重新检测文件。');return value;}}
-   onCreate={async(preview,bindings,name,key)=>{const file=selected.current;if(!file)throw Error('请重新选择并检测文件。');onCreatingChange?.(true);try{return await client.confirm(file,preview,bindings,name,key);}finally{onCreatingChange?.(false);}}}
+   onPreview={async(file,signal,member)=>{selected.current=file;const ticket=generation.current,epoch=currentIdentityEpoch();const value=await client.preview(file,{},signal,member);if(!current(ticket,epoch)||selected.current!==file)throw new DOMException('预览已失效','AbortError');return value;}}
+   onCheck={async(preview,bindings,signal)=>{const file=selected.current;if(!file)throw Error('请重新选择并检测文件。');const ticket=generation.current,epoch=currentIdentityEpoch();const value=await client.preview(file,bindings,signal,preview.archiveEntry);if(!current(ticket,epoch)||selected.current!==file)throw new DOMException('预览已失效','AbortError');if(value.inputHash!==preview.inputHash)throw Error('文件检查结果已变化，请重新检测文件。');return value;}}
+   onCreate={async(preview,bindings,name,key,saveMigration)=>{const file=selected.current;if(!file)throw Error('请重新选择并检测文件。');onCreatingChange?.(true);try{return await client.confirm(file,preview,bindings,name,key,saveMigration);}finally{onCreatingChange?.(false);}}}
    onCreated={onCreated}/>}
   {mode==='export'&&workflow&&<WorkflowFileExport open onClose={clear} formats={client.formats}
    sources={[{key:'editor',label:'当前编辑稿（包含未保存修改）'},...(workflow.id&&savedWorkflow?[{key:'saved',label:'服务器保存版（检查时读取并固定来源摘要）'}]:[])]}

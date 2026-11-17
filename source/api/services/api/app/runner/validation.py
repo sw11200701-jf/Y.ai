@@ -2,6 +2,9 @@ from app.contracts import WorkflowDefinition, ToolBinding
 from app.errors import AppError
 
 def validate_workflow(workflow: WorkflowDefinition) -> list:
+    ui = getattr(workflow, 'ui', {})
+    if isinstance(ui, dict) and ui.get('dify_migration'):
+        raise AppError('WORKFLOW_MIGRATION_REQUIRED', '这是 Dify 迁移草稿，请完成节点适配后再运行或发布', 422)
     if workflow.schemaVersion == "2.0":
         from app.runner.graph import validate_graph
         return validate_graph(workflow)

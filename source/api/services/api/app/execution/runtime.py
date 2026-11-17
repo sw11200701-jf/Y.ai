@@ -16,6 +16,7 @@ from app.db import SessionLocal, Resource, RunEventRecord, utc_now
 from app.errors import AppError
 from app.settings import settings
 from app.contracts import WorkflowDefinition, RunCreate
+from app.approval_clock import active_approval_wait, adjust_deadlines, WAIT_SECONDS
 from app.execution.models import ExecutionRun, ExecutionApproval, ExecutionStep
 from app.execution.storage import authorize, fresh_context, read_blob, put_blob, claim, heartbeat, release, engine_key, DurableBridge
 from app.execution.contracts import ExecutionContext, capabilities
@@ -60,10 +61,13 @@ async def execute(run_id):
     from app.execution.lease_pulse import LeasePulse
     pulse = LeasePulse(run_id, owner, asyncio.current_task())
     pulse.start()
+    clock_token = None
     try:
         with SessionLocal() as session:
             context, binding, run = authorize(session, run_id)
             if run["status"] not in {"queued", "running", "resuming"}: return
+            if run.get(WAIT_SECONDS):
+                clock_token = active_approval_wait.set((run_id, run[WAIT_SECONDS]))
             recovering = binding.state_ref is not None
             update_status(session, context, run, "running", "run.recovered" if recovering else "run.started")
             workflow = WorkflowDefinition.model_validate(run["workflow_snapshot"])
@@ -197,6 +201,8 @@ async def execute(run_id):
                         settle_run(session,run_id,run)
                     session.commit()
     finally:
+        if clock_token is not None:
+            active_approval_wait.reset(clock_token)
         await pulse.close()
         release(run_id, owner)
 
@@ -204,7 +210,8 @@ async def execute(run_id):
 async def state_view(session, context, run_id):
     _, binding, run = authorize(session, run_id, context,execute=False)
     last_sequence = run.get("last_sequence", 0)
-    budget = read_blob(session, run_id, {"state_ref": binding.state_ref})["budget"] if binding.state_ref else {}
+    snapshot = read_blob(session, run_id, {"state_ref": binding.state_ref}) if binding.state_ref else {}
+    budget = adjust_deadlines(snapshot, run.get(WAIT_SECONDS, 0)).get("budget", {})
     budget["steps"] = binding.steps
     budget.update(model_calls=binding.model_calls, tool_calls=binding.tool_calls)
     if run.get('semantic_job') and run['status']=='succeeded':

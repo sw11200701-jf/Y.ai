@@ -1,16 +1,27 @@
 """Same-actor status directory, separate from access to run contents."""
 import json
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import exists, func
+from sqlalchemy import exists, func, or_
 from app.execution.contracts import TERMINAL_STATUSES
 from app.execution.models import ExecutionStep
 from app.execution.retained_intents import is_retained
 from app.settings import settings
 from app.db import Resource,_resource_query
 
-def directory(session,context):
+def directory(session, context, *, workflow_id=None, agent_id=None):
     items=[]
-    for row in session.scalars(_resource_query(session,'run',None,context).order_by(Resource.id.desc())):
+    query = _resource_query(session, 'run', None, context).where(Resource.owner_id == context.operator_id)
+    if workflow_id:
+        query = query.where(or_(
+            func.json_extract(Resource.payload, "$.request.workflow_id") == workflow_id,
+            func.json_extract(Resource.payload, "$.request.workflow.id") == workflow_id,
+        ))
+    if agent_id:
+        query = query.where(or_(
+            func.json_extract(Resource.payload, "$.request.agent_id") == agent_id,
+            func.json_extract(Resource.payload, "$.request.draft_agent_id") == agent_id,
+        ))
+    for row in session.scalars(query.order_by(Resource.id.desc())):
         # A grant to a run cannot reveal another actor's private execution.
         if row.owner_id!=context.operator_id:continue
         run=json.loads(row.payload)

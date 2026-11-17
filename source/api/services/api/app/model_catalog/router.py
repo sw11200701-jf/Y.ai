@@ -3,7 +3,8 @@ from fastapi import APIRouter, Depends, Query, Request
 from app.auth import identity
 from app.db import get_session, get_resource
 from app.errors import AppError
-from .schemas import ProviderWrite, ProviderPatch, ModelWrite, ModelPatch, Empty, ProviderView, ModelView, ProviderList, ProviderPresetList, ModelList, UsableList, ReviewDecision
+from .schemas import ProviderWrite, ProviderPatch, ModelWrite, ModelPatch, Empty, ModelView, ProviderPresetList, ModelList, UsableList, ReviewDecision
+from .credentials import ProviderView, ProviderList
 from . import service as s
 
 router = APIRouter(tags=['model-management'])
@@ -127,6 +128,21 @@ async def connection_test(provider_id: str, body: Empty, request: Request, sessi
     from .security import test_connection
     context = identity(request);_, parent = s.managed_row(session, context, s.PROVIDER, provider_id, write=True)
     return await test_connection(test_config(session, context, parent), context=context, session=session)
+
+
+@router.post('/model-providers/{provider_id}/discover-models', summary='拉取平台当前密钥可见的模型目录')
+async def discover_models(provider_id: str, body: Empty, request: Request, session=Depends(get_session)):
+    from .security import test_connection
+    context = identity(request)
+    _, parent = s.managed_row(session, context, s.PROVIDER, provider_id, write=True)
+    result = await test_connection(test_config(session, context, parent), context=context, session=session, include_models=True)
+    return {**result, 'automatic_import': False, 'message': '仅查询模型目录，未调用推理；目录不代表每个模型均有额度或已获使用授权'}
+
+
+@router.post('/model-providers/{provider_id}/cleanup-credentials', response_model=ProviderView, summary='重试清理已替换的平台密钥')
+def cleanup_credentials(provider_id: str, body: Empty, request: Request, session=Depends(get_session)):
+    from .credentials import clean_retired
+    return clean_retired(session, identity(request), provider_id)
 
 
 @router.post('/models/{model_id}/test-inference')

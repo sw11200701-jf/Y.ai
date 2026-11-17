@@ -6,8 +6,8 @@ import type {FileExportPrepared,FileExportSelection} from '../components/workflo
 export type WorkflowFileClient={
  maxBytes:number;
  formats:{key:string;label:string;versions:string[]}[];
- preview:(file:File,bindings:FileBindings,signal:AbortSignal)=>Promise<WorkflowFilePreview>;
- confirm:(file:File,preview:WorkflowFilePreview,bindings:FileBindings,name:string,key:string)=>Promise<WorkflowDefinition>;
+ preview:(file:File,bindings:FileBindings,signal:AbortSignal,archiveEntry?:string)=>Promise<WorkflowFilePreview>;
+ confirm:(file:File,preview:WorkflowFilePreview,bindings:FileBindings,name:string,key:string,saveMigration?:boolean)=>Promise<WorkflowDefinition>;
  prepareExport:(selection:FileExportSelection,editor:WorkflowDefinition,signal:AbortSignal,saved?:WorkflowDefinition)=>Promise<FileExportPrepared>;
  download:(prepared:FileExportPrepared)=>void|Promise<void>;
 };
