@@ -1,10 +1,11 @@
 'use client';
-import WorkspaceFrame from './workspace-frame';
+import WorkspaceShortcuts from './workspace-frame';
+import WorkspaceNavigation from './workspace-navigation';
 import motion from './workspace-navigation.module.css';
 import { menuLabels } from '@/lib/ui-labels';
 import { Fragment, useEffect, useRef, useState, type ComponentType } from 'react';
-import { Alert, App, Button, Tag } from 'antd';
-import { DashboardOutlined, DatabaseOutlined, FileTextOutlined, LinkOutlined, RobotOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, App, Badge, Button, Tag } from 'antd';
+import { DashboardOutlined, DatabaseOutlined, FileTextOutlined, LinkOutlined, LogoutOutlined, ReloadOutlined, RobotOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
 import { currentIdentityEpoch, Json, request, sanitizeAccessDenial, type AccessDenialDiagnostic } from '@/lib/api';
 import { createNavigationGate } from '@/lib/navigation';
 import AuthGate, { useSession } from './auth-gate';
@@ -134,18 +135,15 @@ function ConsoleBody() {
   },[page,checking,permissionsChecking,accessLost,error,session.user]);
   const allowed=!!page&&canOpenPage(session.user,page);const fullCanvas=canvas&&allowed&&!accessLost;
   const denialReference=<SupportReference value={accessDiagnostic?.request_id}/>;
-  return <WorkspaceFrame
-      items={pages.filter(p=>p.id!=='asset-api'&&p.id!=='applications'&&!permissionsChecking&&canOpenPage(session.user,p.id))}
-      fullCanvas={fullCanvas} multi={false} sample={!permissionsChecking&&canOpenPage(session.user,'finance-sample')}
-      pageLabel={pages.find(p=>p.id===page)?.title||'财务分析样例'} workspace={session.workspace?.name||'我的工作空间'}
-      selected={page||''} account={session.user.display_name||session.user.username} connected={checking?'loading':error?'offline':'ready'}
-      refresh={()=>void load()} logout={()=>void logout()} onIntent={warmPage} onNavigate={id=>void navigate(id)}>
+  return <div className={fullCanvas?'shell canvas-shell':'shell'}>
+    <aside className="sidebar"><a className="brand" href="/?page=workbench"><span className="brand-mark">Y</span><span className="brand-name">Yai</span></a><div className="workspace"><span className="workspace-icon">Y</span><div>{session.workspace?.name || '我的工作空间'}</div></div><WorkspaceNavigation items={pages.filter(p=>p.id!=='asset-api'&&p.id!=='applications'&&!permissionsChecking&&canOpenPage(session.user,p.id)&&(p.id!=='applications'||cap?.application_api?.enabled===true))} selected={page||''} onIntent={warmPage} onNavigate={id=>void navigate(id)}/><div className="sidebar-bottom"><p><SafetyCertificateOutlined /> {session.user.display_name || session.user.username}</p><Button size="small" type="text" icon={<LogoutOutlined />} onClick={() => void logout()}>退出登录</Button>{!permissionsChecking&&canOpenPage(session.user,"finance-sample")&&<button className="sample-link" onClick={() => navigate('finance-sample')}>场景样例 · 财务分析</button>}</div></aside>
+    <div className="main"><header className="topbar"><div className="top-trail"><span className="top-workspace">{session.workspace?.name || '我的工作空间'}</span> <span className="top-slash" aria-hidden="true">/</span> <strong>{pages.find(p => p.id === page)?.title || '财务分析样例'}</strong></div><div className="top-right"><WorkspaceShortcuts items={pages.filter(p=>p.id!=='asset-api'&&p.id!=='applications'&&!permissionsChecking&&canOpenPage(session.user,p.id)&&(p.id!=='applications'||cap?.application_api?.enabled===true))} disabled={permissionsChecking} onNavigate={id=>void navigate(id)}/><Badge status={checking ? 'processing' : error ? 'error' : 'success'} text={checking ? '检查服务中' : error ? '服务连接失败' : '服务已连接'} /><Button aria-label="刷新服务状态" type="text" icon={<ReloadOutlined />} onClick={() => void load()} />{!permissionsChecking&&canOpenPage(session.user,"accounts")&&<Button className="account-button" type="text" onClick={() => navigate('accounts')}><UserOutlined />{session.user.display_name || session.user.username}</Button>}<Button className="mobile-logout" aria-label="退出登录" type="text" icon={<LogoutOutlined />} onClick={() => void logout()} /></div></header>
     <main className="content" tabIndex={0} aria-label={`${pages.find(p=>p.id===page)?.title||'工作空间'}内容`}>{!page||checking ? <section className="panel bootstrap-state" role="status"><span className="loading-orbit"/><h1>正在准备工作空间</h1><p>加载能力与当前账号的资源…</p></section> : error ? <Alert type="error" showIcon message="服务连接未完成" description={error} action={<Button onClick={() => void load()}>重试</Button>} /> : <>
       {permissionsChecking&&<section className="panel" role="status">正在重新确认访问权限…</section>}<div hidden={permissionsChecking} style={{display:permissionsChecking?'none':'contents'}}>
       {!allowed ? <section className="panel" role="alert"><h1>当前账号无法进入此页面</h1><p>请联系管理员调整界面权限，或从左侧选择已授权的功能。</p>{denialReference}</section> : accessLost ? <section className="panel" role="alert"><h1>当前内容已无法访问</h1><p>访问范围已变化或内容已移除，先前加载的资料已清空。</p>{denialReference}<Button onClick={()=>void navigate(page==='data'?`?page=data&section=${new URLSearchParams(location.search).get('section')==='databases'?'databases':'knowledge'}`:`?page=${page}`)}>返回列表重新加载</Button></section> : <>
       <Fragment key={dataEpoch}><div key={page} className={fullCanvas?motion.canvasFrame:motion.pageFrame}><App key={page} component={false}><PageErrorBoundary>{page === 'workbench' && <HomeWorkspace onNavigate={navigate}/>}{page === 'finance-sample' && <Workbench onNavigate={navigate} />}{page === 'data' && <DataHub />}{page === 'plugins' && <PluginCenter />}{page === 'agents' && <Agents onNavigate={navigate} modelConfigured={!!cap?.model_configured} />}{page === 'runs' && <Runs onNavigate={navigate} />}{page === 'approvals' && <ApprovalInbox/>}{page === 'accounts' && <Accounts />}{page === 'roles' && <Roles />}{page==='chunker-settings'&&<BuiltinAgents onNavigate={navigate}/>}{page==='platform-access'&&<PlatformAccess/>}{page==="api-docs"&&<ApiDocumentation/>}{page==='asset-api'&&<AssetApiAccess onNavigate={navigate}/>}{page === 'models' && <ModelManagement />}{page==='workspace-logs'&&<WorkspaceLogs/>}{page === 'applications' && (cap?.application_api?.enabled===true?<ApplicationApiPage />:<Alert type="info" message="API接入尚未启用"/>)}</PageErrorBoundary></App></div></Fragment></>}</div>
-    </>}</main>
-  </WorkspaceFrame>;
+    </>}</main><footer className="footer">Yai · 智能体工作空间</footer></div>
+  </div>;
 }
 
 
