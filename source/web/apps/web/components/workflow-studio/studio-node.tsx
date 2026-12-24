@@ -16,10 +16,13 @@ const glyphs: Record<string, string> = { start: '▶', input: '↳', answer: '�
 export function StudioNode({ data, selected }: NodeProps<FlowNode>) {
   const { node, definition: def, ports, runStatus, issue } = data;
   const status = runStatus || 'idle';
+  const modelSelected = node.type === 'llm' && def?.status === 'needs_configuration' && Boolean(node.config?.model_config_id);
+  const readiness = issue ? '配置待修正' : modelSelected ? '已选模型'
+    : def?.status === 'supported' ? '能力可用' : stateLabels[def?.status || 'unavailable'];
   return <div className={`${styles.node} ${selected ? styles.nodeSelected : ''}`} data-tone={nodeTone(def)} data-state={status} data-invalid={Boolean(issue)}>
     {!isEntryType(node.type, def) && <Handle id="default" type="target" position={Position.Left} className={styles.handle} />}
     <div className={styles.nodeHeading}><span className={styles.nodeGlyph}>{glyphs[node.type] || '◇'}</span><strong>{node.ui?.label || def?.label || node.type}</strong><span className={styles.statusDot} /></div>
-    <small className={styles.nodeId} title={node.id}>{def?.label || '处理步骤'}</small><div className={styles.nodeFoot}><span title={issue || (def ? readinessReason(def) : '')}>{issue ? '配置待修正' : def?.status === 'supported' ? '能力可用' : stateLabels[def?.status || 'unavailable']}</span><span>{stateLabels[status] || '待执行'}</span></div>
+    <small className={styles.nodeId} title={node.id}>{def?.label || '处理步骤'}</small><div className={styles.nodeFoot}><span title={issue || (modelSelected ? '已选择模型，运行时会核对版本与权限' : def ? readinessReason(def) : '')}>{readiness}</span><span>{stateLabels[status] || '待执行'}</span></div>
     {ports.map((port, index) => <div key={port}><Handle id={port} type="source" position={Position.Right} style={{ top: `${((index + 1) / (ports.length + 1)) * 100}%` }} className={styles.handle} />{port !== 'default' && <span className={styles.portLabel} style={{ top: `${((index + 1) / (ports.length + 1)) * 100}%` }}>{portLabel(node, port)}</span>}</div>)}
   </div>;
 }

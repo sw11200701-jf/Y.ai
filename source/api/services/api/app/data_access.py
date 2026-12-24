@@ -130,11 +130,13 @@ def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="
     if machine:
         from app.machine_auth import resource_granted,authority_resource_rule
         if not resource_granted(session,row,context,action):not_found()
+    from app.resource_policy import interactive_admin
+    admin = agent_scope is None and interactive_admin(context,user)
     role_ids=roles_for_user(session,user);seen=set();layers=[];chain=[]
     def visit(current):
         if current.id in seen or len(seen)>=16:raise AppError("DATA_POLICY_INVALID","资源授权父链无效",403)
         seen.add(current.id);chain.append((current.kind,current.resource_id))
-        if check_derivation and session.scalar(select(DataDerivation.source_pk).where(DataDerivation.resource_pk==current.id).limit(1)) is not None:
+        if not admin and check_derivation and session.scalar(select(DataDerivation.source_pk).where(DataDerivation.resource_pk==current.id).limit(1)) is not None:
             require_derivation_access(session=session,context=context,kind=current.kind,resource_id=current.resource_id,completed_read=(action in {"use","download_original","export_detail"}))
         if action in ("use","download_original","export_detail") and json.loads(current.payload).get("status") in ("disabled","deleted","archived"):not_found()
         link=session.get(DataResourceLink,current.id,populate_existing=True)
@@ -154,6 +156,10 @@ def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="
             if parent is None or (parent.tenant_id,parent.workspace_id)!=(context.tenant_id,context.workspace_id):not_found()
             parent_layer=visit(parent)
         layer={"allows":[],"denies":[],"restricts":[]}
+        if admin:
+            layer["allows"].append(_rule(ACTIONS,delegable=ACTIONS))
+            layers.append(layer)
+            return layer
         if machine:
             from app.machine_auth import resource_granted,authority_resource_rule
             if not resource_granted(session,current,context,action):not_found()

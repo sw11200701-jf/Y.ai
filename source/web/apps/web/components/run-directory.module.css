@@ -1,0 +1,84 @@
+.directory {
+  container-type: inline-size;
+  min-width: 0;
+}
+.source {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--text);
+  line-height: 1.5;
+}
+a.source:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.asset {
+  display: flex;
+  align-items: flex-start;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.asset :global(.ant-tag) {
+  flex-shrink: 0;
+}
+.number {
+  max-width: 100%;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+a.source:hover strong,
+a.source:focus-visible strong {
+  text-decoration: underline;
+  color: var(--primary);
+}
+.mobile {
+  display: none;
+}
+@container (max-width: 760px) {
+  .directory table, .directory tbody {
+    display: block;
+    width: 100%;
+  }
+  .directory colgroup {
+    display: none;
+  }
+  .directory thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .directory tbody tr {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .directory tbody tr td:global(.ant-table-cell) {
+    padding: 0 !important;
+    border: none !important;
+    min-width: 0;
+  }
+  .directory tbody td:first-child { grid-column: 1 / -1; }
+  .directory tbody td:nth-child(4) {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .directory tbody td:nth-child(5) {
+    grid-row: 2;
+    grid-column: 3;
+    text-align: right;
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+  .mobile { display: inline; }
+}

@@ -135,6 +135,13 @@ def filter_access(session, subject, kind, access, legacy):
     return (legacy & unmanaged_or_owned) | policy_exists(owner != subject.id, audience)
 
 
+def _workspace_admin(context, row):
+    return (context.principal_type == "human" and getattr(context, "role", None) == "super_admin"
+            and getattr(context, "session_id", None)
+            and not getattr(context, "event_authority", False) and context.actor_id == context.operator_id
+            and (context.tenant_id, context.workspace_id) == (row.tenant_id, row.workspace_id))
+
+
 def view_payload(session, context, row, value):
     if row.kind == "agent_version":
         value.pop("workspace_audience", None)
@@ -142,7 +149,7 @@ def view_payload(session, context, row, value):
     if row.kind not in KINDS or context.principal_type == "service":
         return value
     publication = state(session, row)
-    if publication is None or publication["owner_id"] == context.actor_id:
+    if publication is None or publication["owner_id"] == context.actor_id or _workspace_admin(context, row):
         return value
     if row.kind == "workflow":
         return publication["workflow"]
@@ -156,7 +163,7 @@ def summary(session, context, row, value=None):
     publication = state(session, row)
     if publication:
         result = {key: publication[key] for key in ("visibility", "version", "revision", "published_at")}
-        if publication["owner_id"] == context.actor_id:
+        if publication["owner_id"] == context.actor_id or _workspace_admin(context, row):
             result.update(user_ids=publication["user_ids"], role_ids=publication["role_ids"])
         return {**result, "status": "published"}
     value = value if value is not None else json.loads(row.payload)
@@ -174,7 +181,7 @@ def summary(session, context, row, value=None):
 
 
 def require_owner(context, row):
-    if row is None or row.owner_id != context.actor_id or context.principal_type != "human":
+    if row is None or context.principal_type != "human" or (row.owner_id != context.actor_id and not _workspace_admin(context, row)):
         raise AppError("ASSET_PUBLISH_OWNER_REQUIRED", "只有资源所有者可以发布并设置公开范围", 403)
 
 

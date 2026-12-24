@@ -92,8 +92,10 @@ def reasoning_view(result):
     return {"available": False, "unavailable_reason": "该模型未提供可展示的思考过程"}
 
 
-def trace_view(session, context, run_id, after=0, limit=50):
-    run = authorize_view(session, context, run_id)
+def trace_view(session, context, run_id, after=0, limit=50, *, history=False):
+    from app.run_history_access import history_run
+    read = history_run if history else authorize_view
+    run = read(session, context, run_id)
     where = (RunEventRecord.run_id == run_id, RunEventRecord.tenant_id == context.tenant_id,
              RunEventRecord.workspace_id == context.workspace_id)
     # Execution is bounded to <=512 steps. Select metadata first and page node
@@ -169,7 +171,7 @@ def trace_view(session, context, run_id, after=0, limit=50):
         result.append(item)
     # Revalidate fresh policy before serializing a previously cached result.
     session.expire_all()
-    authorize_view(session, context, run_id)
+    read(session, context, run_id)
     returned_ids = {item["node_id"] for item in result}
     consumed = []
     for event in page:

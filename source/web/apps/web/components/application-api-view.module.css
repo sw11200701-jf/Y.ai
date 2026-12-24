@@ -18,5 +18,5 @@
 .table { min-width: 0; max-width: 100%; }
 .table :global(.ant-table-content) { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: auto; scrollbar-color: #9baabc transparent; }
 .table :global(.ant-table-cell) { white-space: normal; overflow-wrap: anywhere; word-break: normal; }
-.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 @media(max-width: 640px) { .surface { padding: 16px; border-radius: 16px; } .summary { grid-template-columns: 1fr; } .limits { grid-template-columns: 1fr; } }

@@ -10,8 +10,24 @@ from app.execution.storage import authorize
 
 
 def project_run(session, context, run):
-    from app.execution.trace import authorize_view, clean
+    from app.execution.trace import authorize_view
     authorize_view(session, context, run["id"])
+    return _project(session, context, run)
+
+
+def project_history(session, context, run_id):
+    from app.run_history_access import history_run
+    from app.execution.run_directory import directory
+    result = _project(session, context, history_run(session, context, run_id))
+    if context.principal_type == "human":
+        rows = directory(session, context, run_id=run_id)
+        if rows and "source_asset" in rows[0]:
+            result["source_asset"] = rows[0]["source_asset"]
+    return result
+
+
+def _project(session, context, run):
+    from app.execution.trace import clean
     binding = session.get(ExecutionRun, run["id"])
     actor = binding is not None and binding.principal_id == context.operator_id and (binding.tenant_id, binding.workspace_id)==(context.tenant_id, context.workspace_id)
     result = dict(run)

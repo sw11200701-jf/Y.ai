@@ -1,4 +1,5 @@
 "use client";
+import { DeleteOutlined } from '@ant-design/icons';
 import { useRef, useState } from 'react';
 import { Button, List, Modal, Popconfirm } from 'antd';
 import { currentIdentityEpoch, request, send, time } from '@/lib/api';
@@ -38,7 +39,7 @@ export function ArchiveAssetButton({ kind, id, onArchive, disabled }: {
   }
   return <div className="asset-archive-actions">
     <Popconfirm title={'将此' + resourceLabel(kind) + '移入回收站？'} okText="移入回收站" cancelText="取消" onConfirm={archive}>
-      <Button size="small" disabled={disabled} loading={busy}>移入回收站</Button>
+      <Button type="text" danger className="resource-trash" aria-label={"删除"+resourceLabel(kind)} title="删除" icon={<DeleteOutlined/>} disabled={disabled} loading={busy}/>
     </Popconfirm>
     <ErrorBanner error={error}/>
   </div>;

@@ -45,19 +45,29 @@ export default function WorkspaceLogs() {
         <Button onClick={()=>setRefresh(n=>n+1)}>刷新</Button>
       </Space>
       <ErrorBanner error={error}/>
-      <Table<Log> rowKey="id" loading={loading} dataSource={result.items} pagination={false}
-        locale={{emptyText:error?'暂时无法读取日志':'暂无匹配日志'}} scroll={{x:900}}
+<Table<Log> className="yai-system-log" rowKey="id" loading={loading} dataSource={result.items} pagination={false}
+        locale={{emptyText:error?'暂时无法读取日志':'暂无匹配日志'}} scroll={{x:810}} size="middle" tableLayout="fixed"
+        expandable={{
+          expandedRowRender: row => {
+            const ref=row.request_id||row.run_id||row.id;
+            return <dl className="yai-log-details">
+              <dt>操作者</dt><dd>{row.actor||'—'}</dd>
+              <dt>来源</dt><dd>{sources[row.source]||row.source}</dd>
+              <dt>事件</dt><dd>{row.action}</dd>
+              <dt>HTTP 状态</dt><dd>{row.status||'—'}</dd>
+              <dt>错误代码</dt><dd>{row.code||'—'}</dd>
+              <dt>查询编号</dt><dd><Typography.Text copyable={{text:ref}}>{ref}</Typography.Text></dd>
+            </dl>;
+          },
+        }}
         columns={[
-          {title:'时间',dataIndex:'created_at',render:time},
-          {title:'类型',key:'category',render:(_,row)=><Tag color={row.category==='error'||(row.status??0)>=400?'error':undefined}>{categories[row.category]}</Tag>},
-          {title:'来源',dataIndex:'source',render:value=>sources[value]||value},
-          {title:'事件',dataIndex:'action'},
-          {title:'操作者',dataIndex:'actor',render:value=>value||'—'},
-          {title:'HTTP 状态',dataIndex:'status',render:value=>value||'—'},
-          {title:'错误代码',dataIndex:'code',render:value=>value||'—'},
-          {title:'查询编号',key:'reference',render:(_,row)=>{
+          {title:'时间',width:180,dataIndex:'created_at',render:time},
+          {title:'类型',width:108,key:'category',render:(_,row)=><Tag color={row.category==='error'||(row.status??0)>=400?'error':undefined}>{categories[row.category]}</Tag>},
+          {title:'事件',dataIndex:'action',ellipsis:true},
+          {title:'状态',width:91,dataIndex:'status',render:value=>value||'—'},
+          {title:'查询编号',width:158,key:'reference',render:(_,row)=>{
             const value=row.request_id||row.run_id||row.id;
-            return <Typography.Text copyable={{text:value}} style={{overflowWrap:'anywhere'}}>{value}</Typography.Text>;
+            return <Typography.Text title={value} copyable={{text:value}}>{value.length>12?value.slice(0,10)+'…':value}</Typography.Text>;
           }},
         ]}/>
       <Space wrap>

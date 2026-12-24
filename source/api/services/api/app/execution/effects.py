@@ -57,10 +57,18 @@ class ObservedModelFailure(AppError):
             if error.code in ('CHUNK_AGENT_RESPONSE_INCOMPLETE','SLICING_RESPONSE_INCOMPLETE') else
             '已收到模型回复，但切片格式或原文覆盖校验未通过；此任务不能恢复或重试'
             if error.code.startswith(('CHUNK_AGENT_', 'CHUNK_OVERVIEW_','SLICING_')) else chinese_message(error.code))
+        text_reason = None
+        if error.code == 'OUTPUT_SCHEMA_MISMATCH' and isinstance(error.details, dict):
+            from app.agents.workflow_reply import TEXT_FAILURES
+            reason = error.details.get('reason')
+            if isinstance(reason, str) and reason in TEXT_FAILURES:
+                text_reason, domain_message = reason, TEXT_FAILURES[reason]
         super().__init__(error.code, domain_message, error.status_code,
             {'phase': 'response_validation', 'response_received': True,
              'effect_issued': True, 'automatic_retry': False})
         if isinstance(error.details,dict):
+            if text_reason:
+                self.details['reason'] = text_reason
             issues=error.details.get('validation_issues')
             if isinstance(issues,list):
                 clean=[]

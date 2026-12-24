@@ -18,6 +18,8 @@ from app.execution.drafts import DebugRunCreate,DebugTargetRequest,DebugTargetDe
 from app.execution.trace import TracePage
 from app.execution.knowledge_directory import KnowledgeDirectoryCapabilities
 
+from app.run_history_access import history_run, admin_output, is_admin
+
 router = APIRouter()
 
 @router.get("/run-approvers")
@@ -152,8 +154,8 @@ def run_retention_summary(session: Session = Depends(get_session), context: Busi
 
 @router.get("/runs/{run_id}")
 def run_detail(run_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
-    from app.execution.api import project_run
-    return project_run(session, context, get_resource(session, "run", run_id, context))
+    from app.execution.api import project_history
+    return project_history(session, context, run_id)
 
 @router.get("/runs/{run_id}/state")
 async def run_state(run_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
@@ -191,8 +193,8 @@ async def cancel(run_id: str, session: Session = Depends(get_session), context: 
 
 @router.get("/runs/{run_id}/events")
 def events(run_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200), session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
-    from app.execution.trace import authorize_view, clean, bounded
-    authorize_view(session, context, run_id)
+    from app.execution.trace import clean, bounded
+    history_run(session, context, run_id)
     rows = list(session.scalars(select(RunEventRecord).where(RunEventRecord.run_id == run_id, RunEventRecord.tenant_id == context.tenant_id, RunEventRecord.workspace_id == context.workspace_id, RunEventRecord.sequence > after).order_by(RunEventRecord.sequence).limit(limit+1)))
     items=[]
     for row in rows[:limit]:
@@ -201,21 +203,29 @@ def events(run_id: str, after: int = Query(0, ge=0), limit: int = Query(100, ge=
         if len(json.dumps(items+[value],ensure_ascii=False).encode())>258048:break  # include response envelope safely
         items.append(value)
     session.expire_all()
-    authorize_view(session, context, run_id)
+    history_run(session, context, run_id)
     return {"items": items, "last_sequence": items[-1]["sequence"] if items else after, "has_more": len(rows)>len(items)}
 
 @router.get("/runs/{run_id}/trace", response_model=TracePage)
 def trace(run_id: str, after: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
     from app.execution.trace import trace_view
-    return trace_view(session, context, run_id, after, limit)
+    return trace_view(session, context, run_id, after, limit, history=True)
 
 @router.get("/datasets/{dataset_id}")
 def dataset(dataset_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
+    result = admin_output(session, context, "dataset", dataset_id)
+    if result is not None:
+        from app.execution.trace import clean
+        return clean(result)
     return get_resource(session, "dataset", dataset_id, context)
 
 @router.get("/runs/{run_id}/artifacts")
 def artifacts(run_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
-    run = get_resource(session, "run", run_id, context)
+    run = history_run(session, context, run_id)
+    if is_admin(session, context):
+        from app.execution.trace import clean
+        items = [admin_output(session, context, "artifact", aid, parent=run) for aid in run.get("artifact_ids", [])]
+        return {"items": [clean(item) for item in items if item is not None]}
     from app.reporting.document_artifacts import checked_artifact
     for identifier in run.get('document_artifact_ids',[]):checked_artifact(artifact_id=identifier,context=context,session=session)
     from app.knowledge.slicing_finalizer import checked_csv
@@ -224,19 +234,36 @@ def artifacts(run_id: str, session: Session = Depends(get_session), context: Bus
 
 @router.get("/artifacts/{artifact_id}/download")
 def download(artifact_id: str, session: Session = Depends(get_session), context: BusinessContext = Depends(get_context)):
-    from app.data_access import require_derivation_access
-    require_derivation_access(session=session,context=context,kind="artifact",resource_id=artifact_id,completed_read=True)
-    artifact = get_resource(session, "artifact", artifact_id, context)
+    artifact = admin_output(session, context, "artifact", artifact_id)
+    admin = artifact is not None
+    if not admin:
+        from app.data_access import require_derivation_access
+        require_derivation_access(session=session,context=context,kind="artifact",resource_id=artifact_id,completed_read=True)
+        artifact = get_resource(session, "artifact", artifact_id, context)
+    else:
+        run = history_run(session, context, artifact["run_id"])
     if artifact.get('artifact_kind')=='knowledge_csv':
         from app.knowledge.slicing_finalizer import checked_csv
-        value,_=checked_csv(artifact_id,context=context,session=session)
+        if admin:
+            from app.knowledge.slicing_finalizer import verify_csv_receipt
+            value,_ = verify_csv_receipt(session, artifact_id, artifact, run)
+        else:
+            value,_=checked_csv(artifact_id,context=context,session=session)
         return FileResponse(value['path'],filename=value['filename'],media_type=value['mime_type'],headers={'Cache-Control':'no-store'})
     if artifact.get('artifact_kind')=='generated_document':
         from app.reporting.document_artifacts import checked_artifact
-        document=checked_artifact(artifact_id=artifact_id,context=context,session=session)
+        if admin:
+            from app.reporting.document_artifacts import verify_document_receipt, DocumentArtifactStored
+            document = verify_document_receipt(session, artifact_id, DocumentArtifactStored.model_validate(artifact), run)
+        else:
+            document=checked_artifact(artifact_id=artifact_id,context=context,session=session)
         return FileResponse(document.path,filename=document.filename,media_type=document.mime_type)
-    run = get_resource(session, "run", artifact["run_id"], context)
-    get_resource(session,"dataset",artifact["dataset_id"],context)
+    if admin:
+        if admin_output(session, context, "dataset", artifact["dataset_id"], parent=run) is None:
+            raise AppError("NOT_FOUND", "Dataset not found", 404)
+    else:
+        run = get_resource(session, "run", artifact["run_id"], context)
+        get_resource(session,"dataset",artifact["dataset_id"],context)
     datasets = set(run.get("dataset_ids", [])) | {run.get("dataset_id")}
     if artifact_id not in run["artifact_ids"] or artifact["dataset_id"] not in datasets:
         raise AppError("NOT_FOUND", "Artifact is not attached to this run", 404)

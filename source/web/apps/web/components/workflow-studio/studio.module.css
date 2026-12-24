@@ -175,3 +175,70 @@
 .nodeSaveBar {position:sticky;top:0;z-index:3;background:#fffffff5;backdrop-filter:blur(12px);border-radius:12px;padding:10px;box-shadow:0 3px 12px #354d7810}
 @media(max-width:900px){.toolbar{padding:9px;flex-wrap:wrap}.toolbarActions{margin-left:auto}.resizableWorkspace{padding:6px}.canvasTools{bottom:10px;left:8px;right:8px;max-width:calc(100% - 16px)}}
 @media(prefers-reduced-transparency:reduce){.canvasTools,.nodeSaveBar{background:#fff;backdrop-filter:none}}
+
+.studio .toolbar{align-items:center;gap:12px;padding:12px 18px;flex-wrap:wrap;background:#fff;border-bottom:1px solid #dfe7f2}
+.studio .toolbarActions{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;max-width:100%;margin-left:auto}
+.studio .toolbarActions button,.studio .nodeSaveBar button,.studio .addInputAction{display:inline-flex;align-items:center;justify-content:center;min-height:34px;min-width:0;padding:6px 12px;border-radius:9px;font-size:13px;line-height:1.4;font-weight:550;white-space:nowrap;box-shadow:none}
+.studio .toolbarActions button:not(.primary):not(.publishButton){background:#f3f6fb;border:1px solid transparent;color:#385375}
+.studio .toolbarActions button:not(.primary):hover:enabled{background:#e4edff;color:#244984}
+.studio .nodeSaveBar{justify-content:flex-end;gap:8px;align-items:center;padding:10px 0;margin:0 0 12px;position:sticky;top:0;z-index:6;background:white}
+.studio .nodeSaveBar>span{order:-1;margin-right:auto;font-size:12px}
+.studio .nodeSaveBar>button:first-child{min-width:0;order:2}
+.studio .nodeSaveBar>button:first-child,.studio button.addInputAction,.studio .toolbarActions button.primary{background:#395e9e;border:1px solid #395e9e;color:white}
+.studio button.addInputAction:enabled:hover,.studio .nodeSaveBar>button:first-child:hover:enabled{background:#254886;color:#fff}
+.studio button.addInputAction:disabled{background:#e3edff;border-color:#ccdaf3;color:#59739a}
+.studio .listHeader{flex-wrap:wrap;align-items:center}
+@media(max-width:900px){
+ .studio .toolbar{padding:10px;gap:8px}
+ .studio .toolbarActions{flex:1 1 100%;justify-content:flex-start;gap:5px}
+ .studio .toolbarActions button{font-size:12px;padding:5px 9px;min-height:31px}
+ .studio .listHeader{padding:20px;gap:12px}
+ .studio .listHeader>div{flex-wrap:wrap;min-width:0;max-width:100%}
+}
+
+.studio .nodeSaveBar{flex-wrap:wrap}
+.studio .nodeSaveBar :is(h2,h3){order:-2;flex:1;min-width:64px;font-size:14px;margin:0;overflow-wrap:anywhere}
+.studio .nodeSaveBar>span{margin:0}
+
+.studio .nodeSaveBar,.studio .nodeSaveBar :is(h2,h3){box-shadow:none;border-radius:0}
+.studio .nodeSaveBar :is(h2,h3){padding:0;border:0}
+
+/* The canvas, node library and properties use the same controls as the project list. */
+.studio {
+  --studio-line:#e1e7ef;
+  --primary-deep:#3058d3;
+  --primary:#315bdd;
+  color:#1e3049;
+  background:#f6f8fc;
+}
+.studio .toolbar {padding:12px 18px;gap:14px;background:white;border-bottom:1px solid var(--studio-line);box-shadow:none}
+.studio .workflowTitle input {font-size:18px;font-weight:650;line-height:1.45;letter-spacing:-.2px}
+.studio .toolbarActions {align-items:center;gap:6px}
+.studio .toolbarActions button:not(.primary):not(.publishButton) {color:#344967;background:white;border-color:#e2e8f0}
+.studio .toolbarActions button:not(.primary):hover:enabled {color:#2e51bf;background:#f0f5ff;border-color:#ccd9fb}
+.studio .nodeSaveBar>button:first-child,.studio button.addInputAction,.studio .toolbarActions button.primary {
+  background:#315bdd;border-color:#315bdd;color:white
+}
+.studio .toolbarActions button.primary:hover:enabled,.studio .nodeSaveBar>button:first-child:hover:enabled,.studio button.addInputAction:hover:enabled {background:#2548b1;border-color:#2548b1;color:white}
+.studio .toolbarActions button.publishButton:not(.primary) {background:#eef3ff;color:#254cc1;border-color:#d5dff9}
+.studio .node {background:white;box-shadow:0 2px 6px #2036740b;border-radius:12px}
+.studio .canvasTools{background:#fff;border:1px solid #e1e7f0;border-radius:11px;box-shadow:0 4px 16px #26375e0c}
+.studio .canvasTools button{border-radius:7px;min-height:30px}
+.studio .inspectorBody{background:white}
+.studio .inspectorBody summary{cursor:pointer;color:#3359bf}
+.studio .inspectorBody table th{white-space:nowrap}
+.studio .inspectorBody th,.studio .inspectorBody td{padding:8px 5px;line-height:1.5}
+.studio :global(.react-flow__controls){background:#fff;border:1px solid #dde4ef;border-radius:10px;box-shadow:0 3px 14px #26375e0c;overflow:hidden}
+@media(max-width:900px){
+  .studio .toolbar{gap:8px;padding:9px 12px}
+  .studio .toolbarActions{gap:5px}
+  .studio .toolbarActions button{padding-inline:9px;min-height:34px}
+  .studio .workflowTitle input{font-size:16px}
+  .studio .toolbar .workflowTitle{min-width:min(145px,100%);flex:1}
+}
+@media(max-width:520px){
+  .studio .toolbarActions{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));width:100%}
+  .studio .toolbarActions button{font-size:12px;padding:6px 1px;width:100%}
+  .studio .toolbarActions button.primary{font-weight:650}
+  .studio .resizableWorkspace[data-compact=true] .canvasTools{gap:3px}
+}

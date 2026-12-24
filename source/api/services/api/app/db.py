@@ -144,6 +144,9 @@ def _resource_query(session, kind, resource_id, context, access="read"):
     from app.resource_policy import expression
     subject=validate_context(context,session)
     q = select(Resource).where(Resource.kind == kind, Resource.tenant_id == context.tenant_id, Resource.workspace_id == context.workspace_id)
+    from app.resource_policy import KINDS, interactive_admin
+    if kind in KINDS and interactive_admin(context,subject):
+        return q.where(Resource.resource_id == resource_id) if resource_id is not None else q
     if not (context.principal_type=='platform' and kind in {'run','dataset','artifact','report_result','agent_version','model_configuration','model_provider'}):
         q=q.where(expression(session,subject,kind,access))
     elif kind=='agent_version':

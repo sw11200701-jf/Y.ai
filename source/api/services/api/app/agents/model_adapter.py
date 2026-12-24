@@ -249,6 +249,8 @@ class OpenAICompatibleAdapter:
             raise AppError("CONTEXT_BUDGET_EXCEEDED", "消息/工具Schema与输出预算超过上下文预算（保守估算）", 422,
                            details={"estimated_input_tokens": estimate, "context_budget": budget})
         payload = chat_payload(config, wire_messages, parameters=parameters, response_format=output_format, tools=tools, document_policy=document_policy)
+        from .workflow_reply import prepare_reply, validate_text_reply
+        branches = prepare_reply(config, payload, tools=tools, document_policy=document_policy)
         output = await self._request(payload)
         try:
             message = output["choices"][0]["message"]
@@ -285,6 +287,8 @@ class OpenAICompatibleAdapter:
             if isinstance(finish_reason, str) and finish_reason in {"stop", "length", "tool_calls", "content_filter", "function_call"}:
                 result["finish_reason"] = finish_reason
                 result["completion_truncated"] = finish_reason == "length"
+            if not safe_calls and (not output_format or output_format["type"] == "text"):
+                validate_text_reply(branches, text, finish_reason)
             if not _document_stage_validation and not safe_calls and output_format and output_format["type"] != "text":
                 result["structured_output"] = validate_output(text, output_format)
             # Preserve the private completed-HTTP capability through domain

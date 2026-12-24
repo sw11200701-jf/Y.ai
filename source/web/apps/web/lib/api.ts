@@ -46,7 +46,7 @@ async function ensureCsrf() {
   }
   return csrfToken!;
 }
-export async function request<T = Json>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T = Json>(path: string, init?: RequestInit, consume?: (response: Response) => Promise<T>): Promise<T> {
   const epoch = identityEpoch; const controller = new AbortController(); pending.add(controller);
   try {
   const headers = new Headers(init?.headers);
@@ -54,6 +54,11 @@ export async function request<T = Json>(path: string, init?: RequestInit): Promi
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes((init?.method || 'GET').toUpperCase())) headers.set('X-CSRF-Token', await ensureCsrf());
   if (epoch !== identityEpoch) throw new DOMException('身份已变化', 'AbortError');
   const response = await fetch(`${API}${path}`, { cache: 'no-store', credentials: 'same-origin', ...init, signal: init?.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal, headers });
+  if(response.ok && consume){
+    const result = await consume(response);
+    if(epoch!==identityEpoch)throw new DOMException('身份已变化','AbortError');
+    return result;
+  }
   const contentType = response.headers.get('content-type') || '';
   const body = contentType.includes('json') ? await response.json() : null;
   if (epoch !== identityEpoch) throw new DOMException('身份已变化', 'AbortError');

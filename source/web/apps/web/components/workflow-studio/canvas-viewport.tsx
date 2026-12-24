@@ -29,8 +29,17 @@ export function CanvasViewport({ container, session }: { container: RefObject<HT
     element.addEventListener('pointerdown', start, true);
     window.addEventListener('pointerup', end, true); window.addEventListener('pointercancel', end, true);
     schedule();
-    // Panel/window changes keep the screen-to-flow transform. Later fitting is explicit.
-    return () => { clearTimeout(timer); element.removeEventListener('pointerdown', start, true); window.removeEventListener('pointerup', end, true); window.removeEventListener('pointercancel', end, true); };
+    // A real screen-size change can put the entire graph off screen. Keep
+    // the transform while editing panels and while a node is being dragged.
+    let lastWidth=window.innerWidth;
+    const resize=()=>{
+      const width=window.innerWidth;
+      if(Math.abs(width-lastWidth)<200 && (width<720)===(lastWidth<720))return;
+      lastWidth=width;
+      schedule();
+    };
+    window.addEventListener('resize',resize);
+    return () => { window.removeEventListener('resize',resize); clearTimeout(timer); element.removeEventListener('pointerdown', start, true); window.removeEventListener('pointerup', end, true); window.removeEventListener('pointercancel', end, true); };
   }, [container, ready, session]);
   return null;
 }

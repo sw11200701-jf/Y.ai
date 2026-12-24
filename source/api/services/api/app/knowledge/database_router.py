@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, UploadFile, Form
+from fastapi import Header, APIRouter, Depends, File, UploadFile, Form
 from fastapi.responses import Response
 from urllib.parse import quote
 from app.db import get_session
@@ -20,8 +20,18 @@ async def create(body: DatabaseWrite, session=Depends(get_session), context=Depe
 
 
 @router.get("/databases/{database_id}")
-def detail(database_id: str, session=Depends(get_session), context=Depends(get_context)):
-    return s.database_metadata(s.root("database", database_id, context, session), context, session)
+def detail(database_id: str, response: Response, session=Depends(get_session), context=Depends(get_context)):
+    from app.database import lifecycle
+    value = s.root("database", database_id, context, session)
+    response.headers["ETag"] = lifecycle.etag(value)
+    return s.database_metadata(value, context, session)
+
+
+@router.delete("/databases/{database_id}")
+def recycle(database_id: str, if_match: str | None = Header(None), session=Depends(get_session), context=Depends(get_context)):
+    from app.database import lifecycle
+    return lifecycle.change("database", database_id, restore=False, expected=if_match,
+                            context=context, session=session)
 
 
 @router.patch("/databases/{database_id}")

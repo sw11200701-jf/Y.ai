@@ -49,6 +49,8 @@ def user_policy(user,session):
     from app.data_models import UserRoleMembership
     role=role_for(session,user.tenant_id,user.workspace_id,user.role_id or user.role)
     if role.base_role!=user.role:raise AppError("ROLE_POLICY_INVALID","账号角色配置不一致，请联系超级管理员",403)
+    if user.role == "super_admin":
+        return role, sorted(ALL)
     permissions=set(json.loads(role.permissions))
     for role_id in session.scalars(select(UserRoleMembership.role_id).where(UserRoleMembership.user_id==user.id)):
         from app.auth_models import AccessRole

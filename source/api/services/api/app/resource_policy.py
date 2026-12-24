@@ -87,7 +87,20 @@ def expression(session, subject, kind, access='read'):
     conditions.append(exists().where(ResourceGrant.resource_pk==Resource.id,ResourceGrant.user_id==subject.id,ResourceGrant.permission.in_(levels)))
     return filter_access(session,subject,kind,access,or_(*conditions) if conditions else false())
 
+def interactive_admin(context, subject):
+    # Only after validate_context. Credential subjects and delegated turns
+    # never inherit the web administrator's unrestricted workspace scope.
+    from app.auth_models import User
+    return (isinstance(subject, User) and subject.active and not subject.must_change_password
+            and subject.role == "super_admin" and context.principal_type == "human"
+            and bool(getattr(context, "session_id", None)) and not getattr(context, "event_authority", False)
+            and (subject.tenant_id, subject.workspace_id, subject.id, subject.id) ==
+                (context.tenant_id, context.workspace_id, context.actor_id, context.operator_id))
+
+
 def executable(session,context,subject,row):
+    if row.kind in KINDS and interactive_admin(context,subject):
+        return (row.tenant_id,row.workspace_id)==(context.tenant_id,context.workspace_id)
     from app.asset_publication import state
     allowed=role_access(session,subject,row)[1]
     if 'resources.execute' in context.permissions:
@@ -130,7 +143,7 @@ def directory(session, context, kind):
     from app.asset_archive import live_asset
     subject=validate_context(context,session);result=[]
     for row in session.scalars(select(Resource).where(Resource.kind==kind,Resource.tenant_id==context.tenant_id,Resource.workspace_id==context.workspace_id,live_asset(kind))):
-        level=access_level(session,subject,row)
+        level=3 if kind in KINDS and interactive_admin(context,subject) else access_level(session,subject,row)
         if level<1 or not directory_live(session,row):continue
         item={**metadata(row),'metadata_only':True,'access':{'view':True,'read':level>=2,'edit':level>=3,
             'execute':executable(session,context,subject,row)}}
@@ -145,7 +158,7 @@ def capabilities(session,context,kind,identifier):
     subject=validate_context(context,session)
     row=session.scalar(select(Resource).where(Resource.kind==kind,Resource.resource_id==identifier,Resource.tenant_id==context.tenant_id,Resource.workspace_id==context.workspace_id))
     if row is None:return {'view':False,'read':False,'edit':False,'execute':False}
-    level=access_level(session,subject,row)
+    level=3 if kind in KINDS and interactive_admin(context,subject) else access_level(session,subject,row)
     return {'view':level>=1,'read':level>=2,'edit':level>=3,'execute':executable(session,context,subject,row)}
 
 def merge_directory(session,context,kind,items,parent_field=None,parent_id=None):

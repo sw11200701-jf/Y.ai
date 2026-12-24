@@ -1,0 +1,26 @@
+.panel{border:1px solid #dfe7f4;background:white;overflow:hidden;border-radius:18px;margin:16px 0 22px;color:#314666;container-type:inline-size}
+.heading,.node header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.heading{padding:14px 20px;flex-wrap:wrap;border-bottom:1px solid #e2eaf5}
+.heading h2,.inspector h3{font-size:16px;margin:0;font-weight:600}
+.heading :global(.ant-select){width:min(230px,100%)}
+.panel>p{margin:16px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(296px,34%,425px);height:clamp(465px,58dvh,740px)}
+.graph{background:#f7faff;min-width:0;min-height:0}
+.graph :global(.react-flow__node){border-radius:14px}
+.graph :global(.react-flow__handle){background:#86a3c9}
+.node{width:270px;padding:14px 16px;background:white;color:#435773;box-shadow:0 3px 12px #3355880d;border-radius:14px;border:1px solid #cedbed;cursor:pointer;font-size:13px}
+.node[data-active=true]{border-color:#4b72ae;box-shadow:0 0 0 3px #4979c923}
+.node header{margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid #ebeff6}
+.node header span{font-size:12px;color:#586e94;flex-shrink:0}
+.node[data-state=succeeded] header span{color:#247760}
+.node[data-state=failed] header span{color:#b64046}
+.node>div:not(:global(.react-flow__handle)){display:flex;gap:14px;line-height:26px}
+.node b{font-weight:500;color:#6c7e98;flex:none}
+.node span,.node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inspector{padding:22px;border-left:1px solid #e2eaf5;overflow:auto;overflow-wrap:anywhere}
+.inspector h4{font-size:14px;margin:18px 0 7px;border-top:1px solid #e5ebf5;padding-top:16px}
+.inspector p,.inspector pre{font-size:13px;white-space:pre-wrap;line-height:1.7;margin:5px 0;word-break:break-word}
+.inspector small{color:#71829b}
+.inspector summary{font-size:12px;cursor:pointer;color:#41649a;margin-top:6px}
+.inspector pre{padding:10px;border-radius:8px;background:#f5f8fc}
+@container(max-width:690px){.grid{grid-template-columns:minmax(0,1fr);grid-template-rows:345px auto;height:auto}.inspector{border-left:0;border-top:1px solid #e2eaf5;max-height:430px}.heading{padding:14px}.heading :global(.ant-select){width:100%}}

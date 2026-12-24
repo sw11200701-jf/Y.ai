@@ -185,6 +185,11 @@ def checked_artifact(*,artifact_id,context,session):
             raise AppError('NOT_FOUND','原始文档提交和来源见证不完整或当前权限不足',404)
     from app.execution.storage import authorize_dependencies
     authorize_dependencies(session,context,run,models=True)
+    authorize_sources(value.data_sources,session=session,context=context)
+    return verify_document_receipt(session, artifact_id, value, run)
+
+
+def verify_document_receipt(session, artifact_id, value, run):
     if artifact_id not in run.get('artifact_ids',[]) or artifact_id not in run.get('document_artifact_ids',[]) or input_identity(run)!=value.user_input_sha256:
         raise AppError('NOT_FOUND','文件不属于固定运行输入',404)
     binding=session.get(ExecutionRun,value.run_id)
@@ -198,7 +203,6 @@ def checked_artifact(*,artifact_id,context,session):
     receipts=[r for slot in slots for r in slot.get('document_artifact_receipts',[])]+state.get('document_node_receipts',{}).get(value.execution_id,[])
     if not any(r.get('artifact_id')==artifact_id and r.get('sha256')==value.sha256 and r.get('execution_id')==value.execution_id for r in receipts):
         raise AppError('DOCUMENT_NOT_COMMITTED','文件与真实工具步骤结果不符',409)
-    authorize_sources(value.data_sources,session=session,context=context)
     path=Path(value.path).resolve();root=(settings.artifact_dir.resolve()/'documents'/value.run_id).resolve()
     if not root.is_relative_to(settings.artifact_dir.resolve()) or not path.is_relative_to(root) or not path.is_file():
         raise AppError('NOT_FOUND','生成文件不存在或目录无效',404)

@@ -165,6 +165,12 @@ def checked_csv(identifier, *, context, session):
     authorize_export(plan, root, file, context=context, session=session, version_id=value['version_id'])
     version = s.checked_version(value['version_id'], root, context, session)
     if version.get('semantic_completion', {}).get('payload_sha256') != value['version_payload_sha256'] or value['plan_sha256'] != digest(plan): fail('CSV对应版本或固定计划不符')
+    return verify_csv_receipt(session, identifier, value, run)
+
+
+def verify_csv_receipt(session, identifier, value, run):
+    from app.execution.models import ExecutionRun, ExecutionStep, ExecutionBlob
+    if value.get('artifact_kind') != 'knowledge_csv' or identifier not in run.get('artifact_ids', []) or identifier not in run.get('knowledge_csv_artifact_ids', []): fail('CSV未绑定当前运行')
     binding = session.get(ExecutionRun, run['id'])
     expected = hashlib.sha256((run['id'] + ':' + binding.dsl_hash + ':' + value['node_key']).encode()).hexdigest() if binding else None
     step = session.get(ExecutionStep, value['execution_id'])

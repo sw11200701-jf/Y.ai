@@ -300,7 +300,10 @@ class GraphRuntime:
             media=self.run.get("message",{}).get("capabilities",{})
             if kind in ("llm","agent") and (media.get("requires_audio") or media.get("requires_vision") and kind != "llm"):
                 raise AppError("MODEL_CAPABILITY_UNAVAILABLE","Vision/transcription adapter is not configured; attachment filenames are not media understanding",503)
-            result=await self.invoke(service,"execute_node",node_type=kind,config=config,inputs=values,run_id=self.run["id"],**common)
+            from contextlib import nullcontext
+            from app.agents.workflow_reply import workflow_reply
+            with workflow_reply(workflow, node) if kind == "llm" else nullcontext():
+                result=await self.invoke(service,"execute_node",node_type=kind,config=config,inputs=values,run_id=self.run["id"],**common)
             if not isinstance(result,dict) or not isinstance(result.get("outputs"),dict): raise AppError("VARIABLE_TYPE_MISMATCH","Module node returned invalid output wrapper")
             outputs=result["outputs"]
             sources=[]

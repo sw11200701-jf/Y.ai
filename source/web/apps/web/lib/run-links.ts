@@ -1,10 +1,24 @@
 export type RunAsset = {kind: 'workflow' | 'agent'; id: string};
 
-export function runHref(asset?: RunAsset, run?: string) {
+export type RunFilters = { query: string; status: string };
+export function runFilters(search: string): RunFilters {
+  const params = new URLSearchParams(search);
+  return {query: (params.get('find') || '').slice(0, 96), status: (params.get('status') || '').slice(0, 48)};
+}
+
+export function runHref(asset?: RunAsset, run?: string, listPage = 1, filters?: RunFilters) {
   const search = new URLSearchParams({page: 'runs'});
   if (asset) search.set(asset.kind, asset.id);
   if (run) search.set('run', run);
+  if (filters?.query) search.set('find', filters.query);
+  if (filters?.status) search.set('status', filters.status);
+  if (listPage > 1) search.set('runPage', String(listPage));
   return '?' + search.toString();
+}
+
+export function runListPage(search: string) {
+  const value = Number(new URLSearchParams(search).get('runPage'));
+  return Number.isSafeInteger(value) && value > 0 ? value : 1;
 }
 
 export function selectedRunAsset(search: string): RunAsset | undefined {
@@ -16,6 +30,9 @@ export function selectedRunAsset(search: string): RunAsset | undefined {
 }
 
 export function runInScope(run: any, asset: RunAsset) {
+  if (run.source_asset?.id) {
+    return run.source_asset.kind === asset.kind && run.source_asset.id === asset.id;
+  }
   const request = run.request || {};
   return asset.kind === 'workflow'
     ? request.workflow_id === asset.id || request.workflow?.id === asset.id

@@ -1,0 +1,96 @@
+'use client';
+
+import {useState} from 'react';
+import {Button, Input, Select, Table, Tag} from 'antd';
+import {type Json, time} from '@/lib/api';
+import {runFilters, runHref, runListPage, type RunAsset} from '@/lib/run-links';
+import {Status, statusNames} from './shared';
+import {SearchOutlined} from '@ant-design/icons';
+import styles from './run-directory.module.css';
+
+const pageSize = 6;
+
+type Props = {
+  runs: Json[];
+  scope?: RunAsset;
+  assetName: string;
+  loading: boolean;
+  ready: boolean;
+};
+
+export default function RunDirectory({runs, scope, assetName, loading, ready}: Props) {
+  const [page, setPage] = useState(() => typeof window === 'undefined' ? 1 : runListPage(location.search));
+const [filters, setFilters] = useState(() => runFilters(typeof window === 'undefined' ? '' : window.location.search));
+  const needle = filters.query.trim().toLowerCase();
+  const filtered = Boolean(needle || filters.status);
+  const matches = filtered ? runs.filter(run => {
+    if (filters.status && filters.status !== run.status) return false;
+    const asset = run.source_asset;
+    const kind = asset?.kind ?? scope?.kind;
+    return [run.id, asset?.name, scope && assetName, kind === 'agent' ? '智能体' : kind === 'workflow' ? '工作流' : '']
+      .some(value => typeof value === 'string' && value.toLowerCase().includes(needle));
+  }) : runs;
+  const statuses = [...new Set<string>(runs.map(run => run.status).filter(Boolean))];
+  if (filters.status && !statuses.includes(filters.status)) statuses.push(filters.status);
+  const current = Math.min(page, Math.max(1, Math.ceil(matches.length / pageSize)));
+  const detailHref = (run: Json) => runHref(scope, run.id, current, filters);
+  function filter(next: typeof filters) {
+    setPage(1);
+    setFilters(next);
+    history.replaceState(history.state, '', runHref(scope, undefined, 1, next));
+  }
+  function source(run: Json) {
+    const asset = run.source_asset;
+    const kind = asset?.kind ?? scope?.kind;
+    const name = asset?.name || (scope && assetName) ||
+      (asset?.temporary ? '临时工作流' : kind ? '项目名称不可见' : '来源未记录');
+    const label = <>
+      <span className={styles.asset}>
+        {kind && <Tag color={kind === 'agent' ? 'blue' : 'green'}>{kind === 'agent' ? '智能体' : '工作流'}</Tag>}
+        <strong title={asset?.id ? name + ' · ' + asset.id : name}>{name}</strong>
+      </span>
+      <span className={styles.number}>{run.id}</span>
+    </>;
+    return run.metadata_only
+      ? <div className={styles.source}>{label}<Tag>仅状态 · 内容权限已变化</Tag></div>
+      : <a className={styles.source} href={detailHref(run)}>{label}</a>;
+  }
+
+  return <div className={styles.directory}>
+{(runs.length > 0 || filtered) && <div className="yai-run-filter" role="search" aria-label="筛选运行记录">
+      <Input prefix={<SearchOutlined/>} allowClear maxLength={96} value={filters.query} aria-label="搜索项目名称或运行编号"
+        placeholder={scope ? '搜索运行编号' : '搜索项目名称或运行编号'}
+        onChange={event => filter({...filters, query: event.target.value})}/>
+      <Select aria-label="运行状态" value={filters.status} onChange={status => filter({...filters, status})}
+        options={[{value:'', label:'全部状态'}, ...statuses.map(value => ({value, label:statusNames[value] || value}))]}/>
+      {filtered && <><span role="status">匹配 {matches.length} 条</span><Button type="link" onClick={() => filter({query:'',status:''})}>清除筛选</Button></>}
+    </div>}
+    <Table<Json> rowKey="id" size="middle" dataSource={matches} tableLayout="fixed"
+      loading={loading}
+      locale={{emptyText: ready ? (filtered ? '没有匹配记录，试试其他项目名或状态。' : scope ? '该项目暂无运行记录' : '暂无运行记录') : loading ? '正在读取' : '记录尚未加载，请点击刷新记录'}}
+      onRow={run => run.metadata_only ? {} : {
+        style: {cursor: 'pointer'},
+        onClick: event => {
+          if (!(event.target as HTMLElement).closest('a,button') && !window.getSelection()?.toString()) {
+            window.location.assign(detailHref(run));
+          }
+        },
+      }}
+      pagination={{pageSize, current, hideOnSinglePage: true, showSizeChanger: false, showLessItems: true,
+        onChange: next => {
+          setPage(next);
+          history.replaceState(history.state, '', runHref(scope, undefined, next, filters));
+        },
+      }}
+      columns={[
+        {title: '智能体 / 工作流', dataIndex: 'id', render: (_, run) => source(run)},
+        {title: '状态', dataIndex: 'status', width: 96, render: value => <Status value={value}/>},
+        {title: '模式', dataIndex: 'mode', width: 112, render: value => <Tag>{value === 'demo' ? '流程执行' : '真实模型'}</Tag>},
+        {title: '开始时间', dataIndex: 'created_at', width: 178, render: time},
+        {title: '操作', key: 'detail', width: 92, render: (_,run) => run.metadata_only
+          ? <span>仅状态</span>
+          : <a className="yai-see-run" href={detailHref(run)} aria-label={'查看运行详情 '+run.id}>查看详情</a>},
+      ]}
+    />
+  </div>;
+}
