@@ -236,6 +236,13 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
             execution.model_context_reservation={"context_tokens":checked["context_budget"],"image_tokens":0}
             tools = [{"type": "function", "function": item} for item in definitions.values()] or None
             messages = wire_messages(messages_from_dict(slot["messages"]))
+            if tools:
+                # Charge the full provider continuation against the budget before issuing.
+                from .deepseek_tools import tool_turn, restore
+                resolved = load_config(checked['configuration_id'], context=execution.context, session=execution.session,
+                                       expected_version=checked['config_version'])
+                with tool_turn(execution, scope, slot):
+                    messages = restore(messages, resolved, tools)
             estimate = (len(json.dumps({"messages": messages, "tools": tools}, ensure_ascii=False).encode()) + 2) // 3
             if estimate + checked["max_output_tokens"] > checked["context_budget"]:
                 raise AppError("CONTEXT_BUDGET_EXCEEDED", "消息、工具定义与输出预算超过上下文预算", 422)
@@ -256,10 +263,14 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
                 lc_model = lc_model.bind_tools([{"type": "function", "function": item} for item in definitions.values()])
             from app.application_runtime import model_attempt,model_usage
             model_attempt(execution)
-            with tracing_context(enabled=False), bind_model_access(context=execution.context, session=execution.session):
+            from .deepseek_tools import tool_turn
+            with tool_turn(execution, scope, slot), tracing_context(enabled=False), bind_model_access(
+                    context=execution.context, session=execution.session):
                 response = await lc_model.ainvoke(messages_from_dict(slot["messages"]), config={"callbacks": []})
-            if not isinstance(response, AIMessage) or response.invalid_tool_calls or len(response.tool_calls) > 1 or not isinstance(response.content, str):
-                raise AppError("MODEL_ERROR", "模型没有返回有效的文本或单工具消息", 502)
+            from .deepseek_tools import read_batch
+            if (not isinstance(response, AIMessage) or response.invalid_tool_calls or not isinstance(response.content, str)
+                    or (len(response.tool_calls) > 1 and not read_batch(response.tool_calls))):
+                raise AppError("MODEL_ERROR", "模型没有返回有效的文本或工具消息", 502)
             if any(not isinstance(call.get("id"), str) or not 1 <= len(call["id"]) <= 100 for call in response.tool_calls):
                 raise AppError("MODEL_ERROR", "模型工具调用缺少有效关联标识", 502)
             usage = {key: value for key, value in response.response_metadata.get("usage", {}).items()
@@ -279,8 +290,21 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
             slot["messages"].append(message_to_dict(response))
             slot["rounds"] += 1
             if response.tool_calls:
-                call = response.tool_calls[0]
-                slot.update(status="validate", pending={"name": call["name"], "args": call["args"], "id": call["id"]})
+                calls = [{"name": call["name"], "args": call["args"], "id": call["id"]}
+                         for call in response.tool_calls]
+                # Validate the entire read batch before the first read. Each item
+                # still takes the normal authorize/validate/tool path and quota.
+                if len(calls) > 1:
+                    if slot["tool_count"] + len(calls) > config.get("max_rounds", 4):
+                        raise AppError("AGENT_ROUND_LIMIT", "本轮查询超过剩余工具调用限额", 422)
+                    for call in calls:
+                        definition = definitions.get(call["name"])
+                        if not definition:
+                            raise AppError("CONNECTION_BLOCKED", "模型选择了未绑定的查询工具", 403)
+                        if not Draft202012Validator(definition["parameters"]).is_valid(call["args"]):
+                            raise AppError("VALIDATION_ERROR", "查询参数不符合已授权的输入Schema", 422)
+                    slot["remaining_reads"] = calls[1:]
+                slot.update(status="validate", pending=calls[0])
             else:
                 if not response.content:
                     raise AppError("MODEL_ERROR", "模型未返回最终输出", 502)
@@ -289,7 +313,7 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
         return await step(state, runtime, f"model:{round_index}", operation, effect=True, preflight=preflight)
 
     async def validate(state, runtime: Runtime[ExecutionContext]):
-        ordinal = read(state)["rounds"]
+        ordinal = read(state)["tool_count"] + 1
 
         async def operation(execution, slot):
             plugins, definitions = _definitions(config, execution.context, execution.session)
@@ -309,7 +333,7 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
 
     async def tool(state, runtime: Runtime[ExecutionContext]):
         selected = read(state)
-        ordinal = selected["rounds"]
+        ordinal = selected["tool_count"]
         from .document_bindings import FUNCTIONS
         effect = selected["pending"]["name"].startswith("bound_tool_") or selected['pending']['name'] in FUNCTIONS
 
@@ -393,7 +417,10 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
                 text = ("已完成所选资料的关键词检索；请查看来源命中。" if name == "knowledge_retrieval" else
                         f"演示规则已调用工具 {captured['tool_id']}，返回{len(slot['facts'])}条事实；未进行模型解释或财务计算。")
                 slot.update(status="final", text=text)
+            elif slot.get("remaining_reads"):
+                slot.update(status="validate", pending=slot["remaining_reads"].pop(0))
             else:
+                slot.pop("remaining_reads", None)
                 slot["status"] = "model"
             return slot
         return await step(state, runtime, f"tool:{ordinal}", operation, effect=effect,preflight=document_preflight if selected['pending']['name'] in FUNCTIONS else None)
@@ -414,7 +441,7 @@ def build_agent_subgraph(*, config: dict, bridge, scope: str):
                     raise AppError("OUTPUT_SCHEMA_MISMATCH", "模型最终输出不是配置所需的JSON", 422) from exc
             slot["output"] = bounded_output({"status": "succeeded", "mode": mode, "text": text, "structured_output": structured,
                 "reasoning": slot.get("reasoning", {"available": False, "unavailable_reason": "该模型未提供可展示的思考过程"}),
-                **{key:slot[key] for key in ("finish_reason","completion_truncated") if key in slot},
+                **{key:slot[key] for key in ("finish_reason","completion_truncated","thinking_tool_rounds","thinking_responses") if key in slot},
                 "facts": slot["facts"], "source_refs": sorted(set(slot["source_refs"])), "data_sources": slot["data_sources"],
                 "tool_executions": slot["tool_executions"], "decision_summary": slot["decision_summary"],
                 "plan": {"mode": mode, "tool_ids": [trace["tool_id"] for trace in slot["tool_executions"]]},

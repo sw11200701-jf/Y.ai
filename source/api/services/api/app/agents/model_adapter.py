@@ -43,7 +43,7 @@ def model_status(*, context, session, config_id=None) -> dict:
             "message": "已配置模型接口，尚未验证真实推理" if ids else "尚未配置获准使用的真实模型"}
 
 
-def effective_parameters(parameters, config):
+def effective_parameters(parameters, config, *, tools=None):
     from pydantic import ValidationError
     from .specs import ModelParameters
     from .prompts import field_error
@@ -62,7 +62,14 @@ def effective_parameters(parameters, config):
         for error in errors:
             error["loc"] = ["config", "model_parameters", *error["loc"]]
         raise AppError("VALIDATION_ERROR", "模型参数类型、范围或空值无效", 422, errors) from None
-    if parameters is None and "temperature" in allowed:
+    from .deepseek_tools import thinking
+    if (tools or config.capabilities.get("reasoning_profile")) and thinking(config):
+        # DeepSeek ignores these sampling controls during thinking. Keep them
+        # on the saved configuration for other, direct-answer nodes.
+        for key in ("temperature", "frequency_penalty", "presence_penalty", "top_p"):
+            values.pop(key, None)
+    elif parameters is None and "temperature" in allowed and not (
+            thinking(config) and config.capabilities.get("reasoning_profile")):
         values.setdefault("temperature", 0)
     if "max_tokens" not in allowed:
         field_error("所选模型未声明输出Token上限参数，无法进行有界调用", ("config", "model_parameters", "max_tokens"), "MODEL_PARAMETER_UNSUPPORTED")
@@ -76,7 +83,7 @@ def chat_payload(config, messages, *, parameters=None, response_format=None, too
     """One pure payload builder shared by durable preflight and the actual send."""
     from .prompts import normalize_response_format
     from .reasoning_profiles import request_options
-    values=effective_parameters(parameters,config)
+    values=effective_parameters(parameters,config,tools=tools)
     output=normalize_response_format(response_format)
     payload={'model':config.model,**values,'messages':messages}
     payload.update(request_options(config,tools=tools,parameters=values))
@@ -188,7 +195,8 @@ class OpenAICompatibleAdapter:
             try:
                 if payload.get('stream'):
                     from .model_sse import decode_chat_sse
-                    output = decode_chat_sse(body)
+                    from .deepseek_tools import supported
+                    output = decode_chat_sse(body, allow_tools=bool(payload.get('tools')) and supported(config))
                 else:
                     output = json.loads(body, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
                 if not isinstance(output, dict):
@@ -230,7 +238,7 @@ class OpenAICompatibleAdapter:
                                        _document_stage_validation=_document_stage_validation)
         from .prompts import normalize_response_format, validate_output, field_error
         config = self.fresh_config()
-        parameters = effective_parameters(parameters, config)
+        parameters = effective_parameters(parameters, config, tools=tools)
         max_tokens = parameters["max_tokens"]
         budget = min(8192, config.context_window) if context_budget is None else context_budget
         if type(budget) is not int or not 512 <= budget <= config.context_window:
@@ -243,6 +251,8 @@ class OpenAICompatibleAdapter:
         if output_format and output_format["type"] != "text" and not config.capabilities.get(output_format["type"]):
             field_error("所选模型不支持该结构化输出模式", ("config", "response_format"), "MODEL_CAPABILITY_UNAVAILABLE")
         from .vision import prepare_images
+        from .deepseek_tools import MAX_READ_CALLS, allow_batch, remember, restore, supported
+        messages = restore(messages, config, tools)
         wire_messages, image_reserve = prepare_images(config, messages)
         estimate = (len(json.dumps({"messages": messages, "tools": tools}, ensure_ascii=False).encode()) + 2) // 3 + image_reserve
         if estimate + max_tokens > budget:
@@ -258,7 +268,7 @@ class OpenAICompatibleAdapter:
             if text is None: text = ""
             calls = message.get("tool_calls")
             if calls is None: calls = []
-            if not isinstance(text, str) or not isinstance(calls, list) or len(calls) > 1:
+            if not isinstance(text, str) or not isinstance(calls, list) or len(calls) > MAX_READ_CALLS:
                 raise ValueError()
             safe_calls = []
             for call in calls:
@@ -267,6 +277,10 @@ class OpenAICompatibleAdapter:
                 if not isinstance(arguments, dict) or not isinstance(function["name"], str):
                     raise ValueError()
                 safe_calls.append({"id": str(call.get("id", "call_0"))[:100], "name": function["name"], "arguments": arguments})
+            if len(calls) > 1 and (not allow_batch(config, tools, safe_calls) or any(
+                    item.get("type") != "function" or item.get("id") != safe["id"]
+                    for item, safe in zip(calls, safe_calls))):
+                raise AppError("MODEL_TOOL_BATCH_INVALID", "同一轮只允许已授权的只读查询，其他工具请逐次调用。", 422)
             usage = {key: value for key, value in output.get("usage", {}).items()
                      if key in {"prompt_tokens", "completion_tokens", "total_tokens"} and type(value) is int and value >= 0}
             if usage.get("total_tokens", 0) > budget or usage.get("completion_tokens", 0) > max_tokens:
@@ -287,6 +301,14 @@ class OpenAICompatibleAdapter:
             if isinstance(finish_reason, str) and finish_reason in {"stop", "length", "tool_calls", "content_filter", "function_call"}:
                 result["finish_reason"] = finish_reason
                 result["completion_truncated"] = finish_reason == "length"
+            if tools and supported(config):
+                if safe_calls and finish_reason != 'tool_calls' or not safe_calls and finish_reason == 'tool_calls':
+                    raise ValueError('Incomplete tool message')
+                remember(message, safe_calls, config, tools, finish_reason)
+                if safe_calls:
+                    # Intermediate continuation is private even for a public profile.
+                    from .reasoning import unavailable
+                    result['reasoning'] = unavailable()
             if not safe_calls and (not output_format or output_format["type"] == "text"):
                 validate_text_reply(branches, text, finish_reason)
             if not _document_stage_validation and not safe_calls and output_format and output_format["type"] != "text":
@@ -317,8 +339,8 @@ class OpenAICompatibleAdapter:
             "parameters": {"type": "object", "properties": {"reason": {"type": "string", "enum": ["unsupported_intent"]}},
                            "required": ["reason"], "additionalProperties": False}}})
         from .reasoning_profiles import request_options
-        request_options(config, tools=descriptions)  # This legacy selector also requires a tool round.
-        payload = {"model": config.model, **effective_parameters({}, config),
+        options = request_options(config, tools=descriptions)
+        payload = {"model": config.model, **effective_parameters({}, config, tools=descriptions), **options,
                    "messages": [{"role": "system", "content": (
                        "You are a bounded financial query planner. For annual financial comparison/reporting, "
                        "select exactly one provided read-only tool. For other intents call reject_intent. "

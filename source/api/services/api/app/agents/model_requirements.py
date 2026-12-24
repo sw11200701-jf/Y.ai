@@ -13,7 +13,7 @@ def preflight_model_requirements(*,model_config_id,expected_version=None,require
     config=load_config(model_config_id,context=context,session=session,expected_version=expected_version)
     from app.model_catalog.security import validate_model_address_policy
     validate_model_address_policy(config)
-    values=effective_parameters(parameters,config)
+    values=effective_parameters(parameters,config,tools=requires_tools)
     budget=min(8192,config.context_window) if context_budget is None else context_budget
     if type(budget) is not int or not 512<=budget<=config.context_window:
         raise AppError('CONTEXT_BUDGET_EXCEEDED','所选模型上下文预算无效',422)

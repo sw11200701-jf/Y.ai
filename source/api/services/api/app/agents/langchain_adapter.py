@@ -25,8 +25,9 @@ def wire_messages(messages: Sequence[BaseMessage]) -> list[dict]:
         if not isinstance(message.content, str):
             raise AppError("MODEL_CAPABILITY_UNAVAILABLE", "当前模型消息适配仅支持授权后的文本内容", 503)
         if isinstance(message, AIMessage):
-            if message.invalid_tool_calls or len(message.tool_calls) > 1:
-                raise AppError("MODEL_ERROR", "模型每轮只允许一个有效受控工具调用", 502)
+            from .deepseek_tools import read_batch
+            if message.invalid_tool_calls or (len(message.tool_calls) > 1 and not read_batch(message.tool_calls)):
+                raise AppError("MODEL_ERROR", "工具消息或调用编号无效", 502)
             value = {"role": "assistant", "content": message.content or None}
             if message.tool_calls:
                 value["tool_calls"] = [{"id": call["id"], "type": "function", "function": {

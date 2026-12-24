@@ -81,9 +81,11 @@ def provider_view(value, can_manage=True):
 
 
 def model_view(value, provider, can_manage=True):
+    from app.agents.deepseek_tools import effective_capabilities
     keys = ('id', 'provider_id', 'name', 'model_name', 'purpose', 'enabled', 'workspace_use',
             'context_window', 'max_output_tokens', 'capabilities', 'revision', 'created_at', 'updated_at')
     return {**{key: value[key] for key in keys}, **_sharing_view(value, MODEL, can_manage),
+            'capabilities': effective_capabilities(value, provider),
             'config_version': version(value, provider), 'source': 'managed'}
 
 
@@ -295,7 +297,8 @@ def create_model(session, context, provider_id, body):
     desired = body.visibility or ('public' if body.workspace_use else None)
     sharing = _new_sharing(context, desired)
     value = body.model_dump(exclude={'visibility'})
-    value.update(id=new_id('mc'), provider_id=provider_id)
+    value.update(id=new_id('mc'), provider_id=provider_id,
+                 tools_declared='tools' in body.capabilities.model_fields_set)
     _check_parent(session, context, value, sharing['visibility'], active=sharing['approved'])
     value.update(sharing, workspace_use=sharing['visibility'] == 'public')
     return model_view(insert(session, context, MODEL, value), provider)
@@ -318,6 +321,12 @@ def update_model(session, context, identifier, body):
             raise AppError('MODEL_VISIBILITY_SEPARATE', '请单独提交可用范围变更', 422)
         return model_view(_request_visibility(session, context, row, previous, desired, body.expected_revision), provider)
     changes = body.model_dump(exclude_unset=True, exclude={'expected_revision', 'visibility', 'workspace_use'})
+    if body.capabilities is not None:
+        # Replacing unrelated capabilities must not silently re-enable a saved opt-out.
+        if 'tools' in body.capabilities.model_fields_set:
+            changes['tools_declared'] = True
+        else:
+            changes['capabilities']['tools'] = previous['capabilities'].get('tools', False)
     try:
         ModelWrite.model_validate({key: changes.get(key, previous.get(key)) for key in ModelWrite.model_fields})
     except ValidationError:
@@ -545,9 +554,10 @@ def resolve_runtime_model(config_id, *, context, session, expected_version=None)
             raise AppError('MODEL_DISABLED', '所选模型或平台已停用，请重新核对配置', 409)
         if provider['auth_type'] == 'api_key' and not provider.get('secret_ref'):
             raise AppError('MODEL_CREDENTIAL_MISSING', '所选模型平台缺少认证密钥', 409)
+        from app.agents.deepseek_tools import effective_capabilities
         config = ResolvedModel(validate_model_url(provider['base_url']), value['model_name'], provider.get('secret_ref'),
             provider['timeout_seconds'], provider['allow_private_network'], config_id, version(value, provider),
-            value['capabilities'], value['context_window'], value['max_output_tokens'])
+            effective_capabilities(value, provider), value['context_window'], value['max_output_tokens'])
     if expected_version is not None and config.config_version != expected_version:
         raise AppError('MODEL_VERSION_CHANGED', '模型配置已变化，请重新选择并保存模型版本', 409)
     return config
@@ -555,6 +565,7 @@ def resolve_runtime_model(config_id, *, context, session, expected_version=None)
 
 def usable_catalog(session, context):
     require_any_permission(context, session, RUN_PERMISSIONS)
+    from app.agents.deepseek_tools import supported
     items = []
     managed = {row.resource_id: json.loads(row.payload) for row in session.scalars(scoped(session, context, MODEL))}
     legacy = legacy_configs(session, context, strict=False)
@@ -571,6 +582,7 @@ def usable_catalog(session, context):
             provider_name = json.loads(session.scalar(scoped(session, context, PROVIDER, value['provider_id'])).payload)['name']
         items.append({'id': identifier, 'name': value['name'] if value else identifier, 'provider_name': provider_name,
             'source': 'managed' if value else 'legacy_file', 'config_version': config.config_version,
+            'deepseek_tool_rounds': supported(config) and bool(config.capabilities.get('tools')),
             'capabilities': config.capabilities, 'context_window': config.context_window, 'max_output_tokens': config.max_output_tokens})
     return {'items': items}
 

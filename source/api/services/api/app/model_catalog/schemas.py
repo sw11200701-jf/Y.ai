@@ -183,6 +183,7 @@ class ModelList(Strict):
 
 class UsableModel(Strict):
     id: str
+    deepseek_tool_rounds: bool = False
     name: str
     provider_name: str
     source: Literal['managed', 'legacy_file']

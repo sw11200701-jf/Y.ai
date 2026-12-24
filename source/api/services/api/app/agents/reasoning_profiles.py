@@ -64,14 +64,16 @@ def selected_profile(config):
     return profile
 
 def request_options(config, *, tools=None, parameters=None):
+    from .deepseek_tools import supported, tool_options
     profile = selected_profile(config)
-    if profile is None: return {}
-    if tools:
+    if profile is None:
+        return tool_options(config, tools)
+    if tools and not supported(config):
         raise AppError('MODEL_REASONING_CONTINUATION_UNSUPPORTED', '此profile尚未适配工具多轮续传，请选无工具调用或已适配模型', 422)
-    if profile.profile_id == 'deepseek_public_reasoning_v1' and profile.mode != 'disabled' and set(parameters or {}) & {
+    if not tools and profile.profile_id == 'deepseek_public_reasoning_v1' and profile.mode != 'disabled' and set(parameters or {}) & {
             'temperature', 'frequency_penalty', 'presence_penalty', 'top_p'}:
         raise AppError('MODEL_PARAMETER_UNSUPPORTED', '此DeepSeek思考profile未放行采样惩罚或top_p参数，请显式移除，不会静默忽略', 422)
-    values = {}
+    values = tool_options(config, tools)
     if profile.mode != 'provider_default':
         if profile.request_control == 'enable_thinking': values['enable_thinking'] = profile.mode == 'enabled'
         elif profile.request_control == 'thinking_type': values['thinking'] = {'type': profile.mode}

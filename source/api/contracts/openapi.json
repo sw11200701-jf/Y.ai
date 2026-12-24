@@ -16720,6 +16720,11 @@
             "type": "string",
             "title": "Id"
           },
+          "deepseek_tool_rounds": {
+            "default": false,
+            "title": "Deepseek Tool Rounds",
+            "type": "boolean"
+          },
           "name": {
             "type": "string",
             "title": "Name"

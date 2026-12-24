@@ -92,22 +92,40 @@ async def approved_model_address(config):
                 if not ip.is_global:
                     raise AppError('CONNECTION_BLOCKED','可信解析不接受内网、Fake-IP或非全球地址',403)
             return addresses[0] # Existing caller pins IP; original Host/SNI/TLS.
-    try:
-        # Existing exact origin, bounded DNS and forbidden address checks remain.
-        await approved_address(base, [base])
-        rows = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
-            parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80), type=1), timeout=3)
-        addresses = sorted({row[4][0] for row in rows}, key=lambda value: (ipaddress.ip_address(value).version, int(ipaddress.ip_address(value))))
-        if not addresses:
-            raise OSError()
-        for value in addresses:
-            ip = blocked_address(ipaddress.ip_address(value))
-            enforce_model_transport(parsed, ip, config.allow_private_network)
-        return addresses[0]  # Caller MUST connect to this IP, retaining original Host/SNI.
-    except PluginError as exc:
-        raise AppError(exc.code, '模型服务地址被连接策略拒绝或无法解析', exc.status_code) from None
-    except (OSError, ValueError, TimeoutError):
-        raise AppError('MODEL_ERROR', '无法解析已配置的模型服务地址', 502) from None
+    # Windows may briefly time out resolving the official hostname. Repeat
+    # only the system lookup, before any HTTP request. Keep origin, address,
+    # public DNS policy, IP pinning and TLS checks on every path.
+    official = (parsed.scheme == 'https' and parsed.netloc == 'api.deepseek.com'
+                and not config.allow_private_network)
+    for attempt in range(2 if official else 1):
+        try:
+            return await _system_model_address(base, parsed, config)
+        except PluginError as exc:
+            if not (official and exc.code == 'TOOL_ERROR' and isinstance(exc.__cause__, OSError)):
+                raise AppError(exc.code, '模型服务地址被连接策略拒绝或无法解析', exc.status_code) from None
+        except OSError:
+            if not official:
+                raise AppError('MODEL_ERROR', '无法解析已配置的模型服务地址', 502) from None
+        except ValueError:
+            raise AppError('MODEL_ERROR', '无法解析已配置的模型服务地址', 502) from None
+        if attempt == 0:
+            await asyncio.sleep(0.15)
+    raise AppError('MODEL_UNREACHABLE', '无法解析 DeepSeek 服务地址，请检查网络和 DNS', 502,
+                   {'phase': 'dns', 'request_sent': False, 'automatic_retry': False})
+
+
+async def _system_model_address(base, parsed, config):
+    # Existing exact origin, bounded DNS and forbidden address checks remain.
+    await approved_address(base, [base])
+    rows = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
+        parsed.hostname, parsed.port or (443 if parsed.scheme == 'https' else 80), type=1), timeout=3)
+    addresses = sorted({row[4][0] for row in rows}, key=lambda value: (ipaddress.ip_address(value).version, int(ipaddress.ip_address(value))))
+    if not addresses:
+        raise OSError()
+    for value in addresses:
+        ip = blocked_address(ipaddress.ip_address(value))
+        enforce_model_transport(parsed, ip, config.allow_private_network)
+    return addresses[0]  # Caller MUST connect to this IP, retaining original Host/SNI.
 
 
 async def test_connection(config, *, context, session, include_models=False):

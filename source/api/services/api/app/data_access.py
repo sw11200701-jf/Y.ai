@@ -7,7 +7,7 @@ from contextvars import ContextVar
 from typing import Any,Literal
 from fastapi import APIRouter,Depends,Request
 from pydantic import BaseModel,ConfigDict,Field,field_validator,ValidationError
-from sqlalchemy import select,delete,update,or_
+from sqlalchemy import select,delete,update,or_,func
 from app.errors import AppError
 from app.db import Resource,get_session,new_id
 from app.auth_models import User,ResourceGrant
@@ -119,9 +119,59 @@ def intersect_platform_grantor(decision,session,context,user):
             decision.layers.extend(layers)
     return decision
 
-def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="use",agent_scope=None,check_derivation=True):
+@dataclass(frozen=True)
+class _BoundRows:
+    """Database reads shared only within one synchronous source check."""
+    resources: dict
+    links: dict
+    role_ids: set
+    revision: int
+
+
+def _bound_rows(session, context, user, bindings, revision):
+    # Only the regular interactive administrator path has no per-source
+    # grant queries. Never carry a decision across steps, requests or I/O.
+    from app.resource_policy import interactive_admin
+    if not 4 <= len(bindings) <= 256 or not interactive_admin(context, user):
+        return None
+    if not session.autoflush and (session.dirty or session.deleted or session.new):
+        return None
+    todo = {bound.source_pk for bound in bindings}
+    resources, links = {}, {}
+    remaining = 4 * 1024 * 1024
+    for _ in range(16):
+        if not todo:
+            break
+        if len(resources) + len(todo) > 512:
+            return None
+        scope = (Resource.id.in_(todo), Resource.tenant_id == context.tenant_id,
+                 Resource.workspace_id == context.workspace_id)
+        # Avoid retaining a large set of original files in one session.
+        remaining -= session.scalar(select(func.sum(func.length(Resource.payload))).where(*scope)) or 0
+        if remaining < 0:
+            return None
+        rows = session.execute(select(Resource, DataResourceLink)
+            .outerjoin(DataResourceLink, DataResourceLink.resource_pk == Resource.id)
+            .where(*scope).execution_options(populate_existing=True))
+        for resource, link in rows:
+            resources[resource.id] = resource
+            links[resource.id] = link
+        if todo.difference(resources):
+            not_found()
+        todo = {links[pk].parent_pk for pk in todo if links[pk]} - resources.keys()
+    return _BoundRows(resources, links, roles_for_user(session, user), revision)
+
+
+def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="use",agent_scope=None,check_derivation=True,
+                                _batch=None, _source=None):
     if action not in ACTIONS:raise AppError("INVALID_DATA_ACTION","数据授权动作无效",422)
-    row=_row(session,context,kind,resource_id)
+    if _batch is None:
+        row=_row(session,context,kind,resource_id)
+    else:
+        row = _batch.resources[_source]
+        if (row.tenant_id, row.workspace_id, row.kind, row.resource_id) != (
+                context.tenant_id, context.workspace_id, kind, resource_id):
+            not_found()
     platform=getattr(context,"principal_type","human")=="platform"
     if platform:
         from app.platform_api import require_token_resource
@@ -132,14 +182,17 @@ def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="
         if not resource_granted(session,row,context,action):not_found()
     from app.resource_policy import interactive_admin
     admin = agent_scope is None and interactive_admin(context,user)
-    role_ids=roles_for_user(session,user);seen=set();layers=[];chain=[]
+    if _batch is not None and not admin:not_found()
+    role_ids=_batch.role_ids if _batch is not None else roles_for_user(session,user)
+    seen=set();layers=[];chain=[]
     def visit(current):
         if current.id in seen or len(seen)>=16:raise AppError("DATA_POLICY_INVALID","资源授权父链无效",403)
         seen.add(current.id);chain.append((current.kind,current.resource_id))
         if not admin and check_derivation and session.scalar(select(DataDerivation.source_pk).where(DataDerivation.resource_pk==current.id).limit(1)) is not None:
             require_derivation_access(session=session,context=context,kind=current.kind,resource_id=current.resource_id,completed_read=(action in {"use","download_original","export_detail"}))
         if action in ("use","download_original","export_detail") and json.loads(current.payload).get("status") in ("disabled","deleted","archived"):not_found()
-        link=session.get(DataResourceLink,current.id,populate_existing=True)
+        link=(_batch.links[current.id] if _batch is not None and current.id in _batch.links
+              else session.get(DataResourceLink,current.id,populate_existing=True))
         if link is None and current.kind.startswith("knowledge_") and current.kind!="knowledge_base":
             payload=json.loads(current.payload);parent_kind=None;parent_id=None
             if current.kind=="knowledge_version" and payload.get("resource_kind") in DATA_KINDS and payload.get("resource_id")!=current.resource_id:
@@ -152,7 +205,8 @@ def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="
                 link=SimpleNamespace(parent_pk=parent.id,inherit_access=False)
         parent_layer=None
         if link:
-            parent=session.get(Resource,link.parent_pk,populate_existing=True)
+            parent=(_batch.resources[link.parent_pk] if _batch is not None and link.parent_pk in _batch.resources
+                    else session.get(Resource,link.parent_pk,populate_existing=True))
             if parent is None or (parent.tenant_id,parent.workspace_id)!=(context.tenant_id,context.workspace_id):not_found()
             parent_layer=visit(parent)
         layer={"allows":[],"denies":[],"restricts":[]}
@@ -193,14 +247,15 @@ def _authorize_subject_resource(*,session,context,user,kind,resource_id,action="
         layers.append(layer);return layer
     visit(row)
     if (kind,resource_id) not in chain:chain.append((kind,resource_id))
-    binding=session.get(DataTableBinding,row.id)
+    binding=session.get(DataTableBinding,row.id) if agent_scope is not None else None
     if binding:
         catalog=session.get(Resource,binding.database_pk)
         if catalog and (catalog.tenant_id,catalog.workspace_id)==(context.tenant_id,context.workspace_id):chain.append(("database",catalog.resource_id))
     if agent_scope is not None:
         if not isinstance(agent_scope,list) or not any(isinstance(item,dict) and (item.get("kind"),item.get("resource_id")) in chain for item in agent_scope):not_found()
     identity={"user_id":user.id,"department_id":user.department_id,"company_id":user.company_id}
-    return DataDecision(session,context,kind,resource_id,action,row,layers,identity,policy_version(session,context),agent_scope)
+    revision=_batch.revision if _batch is not None else policy_version(session,context)
+    return DataDecision(session,context,kind,resource_id,action,row,layers,identity,revision,agent_scope)
 
 def current_service_delegation(session,context,resource,grant,rule):
     """Check a real grantor's current policy, never run as them or create a session.
@@ -499,14 +554,15 @@ def record_derivation(*,session,context,kind,resource_id,sources):
 
 def require_derivation_access(*,session,context,kind,resource_id,completed_read=False):
     from app.auth import validate_context
-    validate_context(context,session)
+    user=validate_context(context,session)
     target=_row(session,context,kind,resource_id)
     seen=_derivation_guard.get()
     if target.id in seen or len(seen)>=32:not_found()
     token=_derivation_guard.set(seen|{target.id})
     try:
         bindings=list(session.scalars(select(DataDerivation).where(DataDerivation.resource_pk==target.id)))
-        changed=any(bound.policy_revision!=policy_version(session,context) for bound in bindings)
+        revision=policy_version(session,context) if bindings else None
+        changed=any(bound.policy_revision!=revision for bound in bindings)
         verdict=None
         if completed_read and (changed or not bindings):
             from app.completed_finance_read import validate_completed_finance_target
@@ -519,13 +575,23 @@ def require_derivation_access(*,session,context,kind,resource_id,completed_read=
                 verdict=validate_completed_csv_target(session,context,target)
             if verdict is False:not_found()
         if changed and verdict is not True:not_found()
+        if any(bound.actor_id!=context.operator_id for bound in bindings):not_found()
+        batch=_bound_rows(session,context,user,bindings,revision) if not changed else None
         for bound in bindings:
-            if bound.actor_id!=context.operator_id:not_found()
-            source=session.get(Resource,bound.source_pk)
+            source=batch.resources[bound.source_pk] if batch is not None else session.get(Resource,bound.source_pk)
             if source is None:not_found()
             for action in {"use",bound.required_action}:
-                decision=authorize_data_resource(session=session,context=context,kind=source.kind,resource_id=source.resource_id,action=action)
+                if batch is not None:
+                    decision=_authorize_subject_resource(session=session,context=context,user=user,
+                        kind=source.kind,resource_id=source.resource_id,action=action,
+                        _batch=batch,_source=bound.source_pk)
+                else:
+                    decision=authorize_data_resource(session=session,context=context,kind=source.kind,resource_id=source.resource_id,action=action)
                 if changed and not _unrestricted(decision):not_found()
+        if batch is not None:
+            from app.resource_policy import interactive_admin
+            if not interactive_admin(context,validate_context(context,session)) or policy_version(session,context)!=revision:
+                not_found()
     finally:_derivation_guard.reset(token)
 
 def agent_sources(config):
