@@ -2,6 +2,7 @@
 
 import {useEffect, useState} from 'react';
 import {request, time, type Json} from '@/lib/api';
+import {errorMessage} from '@/lib/errors';
 import {runHref} from '@/lib/run-links';
 
 function Delivery({id}: {id: string}) {
@@ -25,7 +26,7 @@ function Delivery({id}: {id: string}) {
   }, [id]);
   return <li><code>{id}</code> · {error ? '发送状态无法读取' : !value ? '正在查看发送状态' :
     value.run_id ? <a href={runHref(undefined, value.run_id)}>打开触发后的运行</a> :
-      value.status === 'failed' ? '触发失败 · ' + value.error_code : '计划于 ' + time(value.scheduled_at)}</li>;
+      value.status === 'failed' ? '后续流程未启动。' + errorMessage({code:value.error_code}) : '计划于 ' + time(value.scheduled_at)}</li>;
 }
 
 export default function RunEventLinks({run, events}: {run: Json; events: Json[]}) {

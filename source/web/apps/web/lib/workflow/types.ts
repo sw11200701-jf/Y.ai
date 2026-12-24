@@ -46,6 +46,7 @@ export type WorkflowStudioProps = {
   /** True when host navigation callbacks await the registered guard; avoids a second dialog. */
   parentGuardsNavigation?: boolean;
   canManageModels?: boolean;
+  canReadRuns?: boolean;
   /** Supplied by an authorized host; opens API management for a saved asset, without publishing. */
   onOpenApplicationApi?: (source: import('../application-api-presentation').ApplicationAssetSelection) => void | Promise<void>;
   onPublish?: (audience: import('../../components/asset-publication').Audience) => Promise<unknown>;

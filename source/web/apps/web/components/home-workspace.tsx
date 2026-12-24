@@ -1,17 +1,18 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Select,Skeleton,Space,Tag} from 'antd';
+import {Alert,Button,Select,Skeleton,Tag} from 'antd';
 import {DatabaseOutlined,HistoryOutlined,ReloadOutlined,RobotOutlined} from '@ant-design/icons';
-import {currentIdentityEpoch,Json,list,reportClientError,request,send} from '@/lib/api';
-import {formatError,errorMessage,type FormattedError} from '@/lib/errors';
+import {currentIdentityEpoch,Json,list,reportClientError,send} from '@/lib/api';
+import {formatError,type FormattedError} from '@/lib/errors';
 import {canOpenPage} from '@/lib/permissions';
 import {toMessageEnvelope} from '@/lib/workflow/messages';
 import {conversationChoices,chooseConversation,rememberedConversation,rememberConversation} from '@/lib/conversation-home';
 import type {MessageDraft} from '@/lib/workflow/types';
 import {useSession} from './auth-gate';
 import ConversationComposer from './conversation-composer';
-import {Artifacts,ErrorBanner,JsonView,Status} from './shared';
-import {PresentationResult} from './workflow-studio/presentation-result';
+import {runHref} from '@/lib/run-links';
+import {ErrorBanner} from './shared';
+import RunAnswer from './run-answer';
 export default function HomeWorkspace({onNavigate}:{onNavigate:(page:string)=>void}){
  const {session,permissionsChecking}=useSession();
  const scope=`${currentIdentityEpoch()}:${session.user.tenant_id}:${session.user.workspace_id}:${session.user.id}:${[...(session.user.permissions||[])].sort().join(',')}`;
@@ -20,7 +21,8 @@ export default function HomeWorkspace({onNavigate}:{onNavigate:(page:string)=>vo
 function Conversation({user,permissionsChecking,onNavigate}:{user:Json;permissionsChecking:boolean;onNavigate:(page:string)=>void}){
  const can=(page:string)=>!permissionsChecking&&canOpenPage(user,page),identityKey=String(currentIdentityEpoch()),active=useRef(true);
  const [agents,setAgents]=useState<Json[]>([]),[loading,setLoading]=useState(true),[loadFailed,setLoadFailed]=useState(false),[attempt,setAttempt]=useState(0),[agentId,setAgentId]=useState<string>();
- const [error,setError]=useState<string|FormattedError>(''),[busy,setBusy]=useState(false),[lastAttempt,setLastAttempt]=useState<{message:MessageDraft;agentId:string}>(),[run,setRun]=useState<Json>(),[artifacts,setArtifacts]=useState<Json[]>([]),[dataset,setDataset]=useState<Json>();
+ const [error,setError]=useState<string|FormattedError>(''),[busy,setBusy]=useState(false),[lastAttempt,setLastAttempt]=useState<{message:MessageDraft;agentId:string;kind:'agent'|'workflow'}>(),[run,setRun]=useState<Json>();
+ const [missingReceipt, setMissingReceipt] = useState(false);
  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
  useEffect(()=>{
   if(permissionsChecking)return;
@@ -40,23 +42,30 @@ function Conversation({user,permissionsChecking,onNavigate}:{user:Json;permissio
   }).finally(()=>{if(current())setLoading(false);});
   return()=>controller.abort();
  },[permissionsChecking,attempt]);
- const runId=run?.id,status=run?.status,datasetId=run?.dataset_id;
  const selected=agents.find(value=>value.id===agentId);
  const inputSchema=selected?.input_schema;
  useEffect(()=>{
-   setRun(undefined);setDataset(undefined);setArtifacts([]);setLastAttempt(undefined);
+   setRun(undefined);setMissingReceipt(false);setLastAttempt(undefined);
  },[agentId]);
- useEffect(()=>{if(!runId||!['queued','running','pending','resuming'].includes(status))return;let stale=false;const timer=setInterval(async()=>{try{const value=await request(`/runs/${runId}`);if(!stale&&identityKey===String(currentIdentityEpoch()))setRun(value);}catch(e){if(!stale&&identityKey===String(currentIdentityEpoch()))setError(formatError(e));}},1200);return()=>{stale=true;clearInterval(timer);};},[runId,status]);
- useEffect(()=>{if(!runId||status!=='succeeded')return;let stale=false;Promise.all([list(`/runs/${runId}/artifacts`),datasetId?request(`/datasets/${datasetId}`):Promise.resolve(undefined)]).then(([a,d])=>{if(!stale&&identityKey===String(currentIdentityEpoch())){setArtifacts(a);setDataset(d);}}).catch(e=>{if(!stale&&identityKey===String(currentIdentityEpoch()))setError(formatError(e));});return()=>{stale=true;};},[runId,status,datasetId]);
+ const project = selected ? {id:selected.id, kind:selected.kind==='workflow'?'workflow' as const:'agent' as const} : undefined;
  async function execute(draft:MessageDraft,inputs:Json):Promise<boolean>{
   const chosen=selected;
   if(!active.current||identityKey!==String(currentIdentityEpoch())||!chosen||permissionsChecking||busy||run&&['queued','running','pending','resuming','outcome_unknown'].includes(run.status))return false;
-  if(chosen.access?.execute!==true){setError('当前资源没有使用权限');return false;}
+  if(chosen.access?.execute!==true){setError('当前账号还不能使用这个项目，请联系项目负责人开通权限。');return false;}
   const epoch=currentIdentityEpoch(),current=()=>active.current&&epoch===currentIdentityEpoch();
   const target=chosen.kind==='workflow'?{workflow_id:chosen.id}:{agent_id:chosen.id,agent_version_id:chosen.conversation_version_id};
-  setLastAttempt({message:draft,agentId:chosen.id});setBusy(true);setError('');setRun(undefined);setDataset(undefined);setArtifacts([]);
+  setLastAttempt({message:draft,agentId:chosen.id,kind:chosen.kind==='workflow'?'workflow':'agent'});setBusy(true);setError('');setRun(undefined);setMissingReceipt(false);
   try{const value=await send('/runs',{...target,inputs,message:toMessageEnvelope(draft)});if(current())setRun(value);return true;}
-  catch(e){if(current())setError(formatError(e));return false;}
+  catch(e){
+    if(current()){
+      const reason=formatError(e);
+      const lost=e instanceof TypeError || (e as Json)?.name==='TimeoutError' || (e as Json)?.status>=500
+        || ['OUTCOME_UNKNOWN','LEASE_LOST','REQUEST_OUTCOME_UNCONFIRMED'].includes(reason.code || '');
+      setMissingReceipt(lost);
+      setError(lost ? {...reason,message:'消息可能已经送达，请先核对运行记录，避免重复发送。'} : reason);
+    }
+    return false;
+  }
   finally{if(current())setBusy(false);}
  }
  const choices=agents.length>0&&<div className="chat-composer-options">
@@ -72,20 +81,24 @@ function Conversation({user,permissionsChecking,onNavigate}:{user:Json;permissio
     <span className="conversation-orbit" aria-hidden="true"><span/></span>
     <div className="conversation-heading">
       <div><h1>有什么可以帮你？</h1><p>选择智能体或已发布工作流，开始处理你的任务。</p></div>
-      {can('runs')&&<Button icon={<HistoryOutlined/>} onClick={()=>onNavigate('runs')}>对话记录</Button>}
+      {can('runs')&&<Button icon={<HistoryOutlined/>} href={runHref(project)} target="_blank" rel="noopener noreferrer">{project?'项目运行记录':'运行记录'}</Button>}
     </div>
     <ErrorBanner error={error}/>
+    {missingReceipt && error && can('runs') && <Button href={runHref(project)} target="_blank" rel="noopener noreferrer">核对运行记录</Button>}
     {loading?<Skeleton active paragraph={{rows:2}}/>:loadFailed?<Button onClick={()=>setAttempt(value=>value+1)}>重新加载对话助手</Button>:<>
       {!agents.length&&<Alert type="info" message="尚无可用的智能体或工作流" description={can('agents')?'创建并发布一个智能体或工作流，或请资源所有者共享已发布的应用。':'请联系工作空间管理员或资源所有者，将你加入某个已发布应用的使用范围。授权后点击下方按钮刷新。'} action={can('agents')?<Button type="primary" onClick={()=>onNavigate('?page=agents&create=1')}>新建智能体或工作流</Button>:undefined}/>}
       {choices}
       {selected&&<ConversationComposer key={JSON.stringify([identityKey,agentId,selected?.conversation_version_id])} identityKey={identityKey} schema={inputSchema} disabled={selected?.access?.execute!==true||permissionsChecking||!!run&&run.status==='outcome_unknown'} busy={busy||!!run&&['queued','running','pending','resuming'].includes(run.status)} execute={execute}/>}
-      {lastAttempt&&error&&!run&&<p className="hint">请先核对对话记录，确认消息是否已提交，避免重复请求。</p>}
+
       {!agents.length&&<Button type="text" onClick={()=>setAttempt(value=>value+1)}>刷新可用助手</Button>}
     </>}
   </section>
   {!run&&shortcuts.length>0&&<section className="panel conversation-shortcuts">
     <h2>常用入口</h2>{shortcuts.map(({page,label,icon})=><Button key={page} icon={icon} onClick={()=>onNavigate(page)}>{label}</Button>)}
   </section>}
-  {run&&<section className="panel">{lastAttempt&&<div className="chat-sent-message"><p>{lastAttempt.message.text||({image:'图片消息',audio:'语音消息',file:'文件消息',mixed:'附件消息'} as Json)[lastAttempt.message.type]}</p>{lastAttempt.message.attachments.map(a=><Tag key={a.id}>{a.filename}</Tag>)}</div>}<div className="panel-heading"><h2>回答</h2><Space><Status value={run.status}/>{can('runs')&&<Button size="small" onClick={()=>onNavigate('runs')}>查看记录</Button>}</Space></div>{run.error?<Alert type="error" message={errorMessage(run.error)}/>:run.status==='succeeded'?<>{run.presentations?.length?<PresentationResult items={run.presentations}/>:<p className="chat-answer" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{typeof run.outputs?.result?.text==='string'?run.outputs.result.text:typeof run.outputs?.answer==='string'?run.outputs.answer:typeof run.outputs?.text==='string'?run.outputs.text:''}</p>}{!run.presentations?.length&&![run.outputs?.result?.text,run.outputs?.answer,run.outputs?.text].some(value=>typeof value==='string')&&<JsonView value={run.outputs||{}}/>}{dataset&&<details><summary>结果数据</summary><JsonView value={dataset}/></details>}<Artifacts items={artifacts} onError={setError}/></>:<p className="subtle">任务已提交，等待真实执行结果…</p>}</section>}
+  {run&&<section className="panel">{lastAttempt&&<div className="chat-sent-message"><p>{lastAttempt.message.text||({image:'图片消息',audio:'语音消息',file:'文件消息',mixed:'附件消息'} as Json)[lastAttempt.message.type]}</p>{lastAttempt.message.attachments.map(a=><Tag key={a.id}>{a.filename}</Tag>)}</div>}
+    <RunAnswer key={run.id} run={run} update={setRun} canRead={can('runs')}
+      scope={lastAttempt ? {kind:lastAttempt.kind,id:lastAttempt.agentId} : undefined}/>
+  </section>}
  </div>;
 }

@@ -1,0 +1,23 @@
+.counts { margin-bottom: 12px; }
+.nodeLabel, .eventLabel, .pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.nodeLabel small, .eventLabel small, .eventLabel span, .pager span {
+  color: var(--text-muted);
+}
+.attention {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.attention h3 { font-size: 13px; margin: 0 0 8px; }
+.attention ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.attention p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.attention > small { display: block; margin-top: 8px; }
+.tools { margin-top: 4px; }
+.pager { margin-top: 12px; }

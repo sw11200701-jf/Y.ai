@@ -38,3 +38,9 @@ export function runInScope(run: any, asset: RunAsset) {
     ? request.workflow_id === asset.id || request.workflow?.id === asset.id
     : request.agent_id === asset.id || request.draft_agent_id === asset.id;
 }
+
+export function approvalHref(id: string, search: string) {
+  const url = new URLSearchParams(runHref(selectedRunAsset(search),id,runListPage(search),runFilters(search)));
+  url.set('page','approvals');
+  return '?' + url.toString();
+}

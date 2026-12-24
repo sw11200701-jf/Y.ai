@@ -1,5 +1,6 @@
 'use client';
 import type { NodeRegistry, NodeTrace, StudioEvent, StudioRun, WorkflowDefinition } from '@/lib/workflow/types';
+import {errorMessage} from '@/lib/errors';
 import {orderedRunNodes} from '@/lib/workflow/run-order';
 import { eventBelongsToNode } from '@/lib/workflow/run-events';
 import { stateLabels } from '@/lib/workflow/adapter';
@@ -38,7 +39,7 @@ export function RunResults({ run, workflow, registry, events, traces, selected, 
       {traceError && <p role="alert" className={styles.errorText}>{traceError}</p>}
       {finalMissing && !selected && <div role="alert" className={styles.warning}>服务端标记本次执行成功，但没有返回最终输出。请检查输出节点的字段映射；本次没有可交付结果。</div>}
       {selected && <section><h4>实际输入</h4>{trace && Object.hasOwn(trace, 'inputs') ? <TypedValue value={trace.inputs} /> : <p className={styles.hint}>尚未提供本次节点的实际输入。</p>}</section>}
-      {trace?.error && <div role="alert" className={styles.alert}>{trace.error.message || '节点执行失败，请查看错误编号并重试。'}<small>{trace.error.code}{trace.error.request_id ? ` · 请求编号 ${trace.error.request_id}` : ''}</small></div>}
+      {trace?.error && <div role="alert" className={styles.alert}>{errorMessage(trace.error)}{trace.error.request_id && <details><summary>查看查询编号</summary>{trace.error.request_id}</details>}</div>}
       {selected && <h4>实际输出</h4>}
       {knowledge ? <RetrievalResult value={(trace?.outputs as any)?.retrieval} /> : !selected && presentations.length ? <><PresentationResult key={run?.id} items={presentations} />{extra && Object.keys(extra).length > 0 && <TypedValue value={extra} fieldLabels={fieldLabels} />}</> : table ? <><PresentationResult items={[{ node_id: selected, table }]} /><details className={styles.details}><summary>数据版本与来源</summary><TypedValue value={Object.fromEntries(Object.entries(table).filter(([key]) => !['rows', 'columns'].includes(key)))} /></details></> : output !== undefined ? <TypedValue value={output} fieldLabels={fieldLabels} /> : <p className={styles.hint}>{trace?.status === 'skipped' || states.get(selected) === 'skipped' ? '分支未命中，节点已跳过，没有输出。' : run ? '本次执行尚未返回可用输出。' : '填写试运行输入后开始执行，结果会显示在这里。'}</p>}
       {trace && modelTypes.has(trace.node_type) && <Reasoning trace={trace} />}

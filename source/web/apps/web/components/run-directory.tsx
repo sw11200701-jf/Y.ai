@@ -49,10 +49,10 @@ const [filters, setFilters] = useState(() => runFilters(typeof window === 'undef
         {kind && <Tag color={kind === 'agent' ? 'blue' : 'green'}>{kind === 'agent' ? '智能体' : '工作流'}</Tag>}
         <strong title={asset?.id ? name + ' · ' + asset.id : name}>{name}</strong>
       </span>
-      <span className={styles.number}>{run.id}</span>
+      <span className={styles.number} title={run.id}>编号 {run.id.length > 18 ? run.id.slice(0,8)+'…'+run.id.slice(-6) : run.id}</span>
     </>;
     return run.metadata_only
-      ? <div className={styles.source}>{label}<Tag>仅状态 · 内容权限已变化</Tag></div>
+      ? <div className={styles.source}>{label}<Tag>仅能查看状态</Tag></div>
       : <a className={styles.source} href={detailHref(run)}>{label}</a>;
   }
 
@@ -62,12 +62,12 @@ const [filters, setFilters] = useState(() => runFilters(typeof window === 'undef
         placeholder={scope ? '搜索运行编号' : '搜索项目名称或运行编号'}
         onChange={event => filter({...filters, query: event.target.value})}/>
       <Select aria-label="运行状态" value={filters.status} onChange={status => filter({...filters, status})}
-        options={[{value:'', label:'全部状态'}, ...statuses.map(value => ({value, label:statusNames[value] || value}))]}/>
+        options={[{value:'', label:'全部状态'}, ...statuses.map(value => ({value, label:statusNames[value] || "状态待确认"}))]}/>
       {filtered && <><span role="status">匹配 {matches.length} 条</span><Button type="link" onClick={() => filter({query:'',status:''})}>清除筛选</Button></>}
     </div>}
     <Table<Json> rowKey="id" size="middle" dataSource={matches} tableLayout="fixed"
       loading={loading}
-      locale={{emptyText: ready ? (filtered ? '没有匹配记录，试试其他项目名或状态。' : scope ? '该项目暂无运行记录' : '暂无运行记录') : loading ? '正在读取' : '记录尚未加载，请点击刷新记录'}}
+      locale={{emptyText: ready ? (filtered ? '没有匹配记录，试试其他项目名或状态。' : scope ? '这个项目还没有运行记录。运行一次后，就能在这里查看过程。' : '还没有运行记录。可以从工作台开始一个任务。') : loading ? '正在读取' : '记录尚未加载，请点击刷新记录'}}
       onRow={run => run.metadata_only ? {} : {
         style: {cursor: 'pointer'},
         onClick: event => {
@@ -85,11 +85,11 @@ const [filters, setFilters] = useState(() => runFilters(typeof window === 'undef
       columns={[
         {title: '智能体 / 工作流', dataIndex: 'id', render: (_, run) => source(run)},
         {title: '状态', dataIndex: 'status', width: 96, render: value => <Status value={value}/>},
-        {title: '模式', dataIndex: 'mode', width: 112, render: value => <Tag>{value === 'demo' ? '流程执行' : '真实模型'}</Tag>},
+        {title: '模式', dataIndex: 'mode', width: 112, render: value => <Tag>{value === 'demo' ? '流程执行' : value === 'model' ? '模型执行' : '未记录'}</Tag>},
         {title: '开始时间', dataIndex: 'created_at', width: 178, render: time},
         {title: '操作', key: 'detail', width: 92, render: (_,run) => run.metadata_only
           ? <span>仅状态</span>
-          : <a className="yai-see-run" href={detailHref(run)} aria-label={'查看运行详情 '+run.id}>查看详情</a>},
+          : <a className="yai-see-run" href={detailHref(run)} aria-label={'查看运行详情 '+(run.source_asset?.name || assetName || '')+' '+time(run.created_at)}>查看画布</a>},
       ]}
     />
   </div>;
