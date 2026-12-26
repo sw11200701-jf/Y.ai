@@ -1,10 +1,12 @@
 'use client';
 import {useRef,useEffect,useState} from 'react';
 import {Button, Drawer, Input, Segmented, Select} from 'antd';
-import {ArrowDownOutlined, ArrowRightOutlined, AuditOutlined, LineChartOutlined, PartitionOutlined,
+import {ArrowDownOutlined, ArrowRightOutlined,
   RightOutlined, SearchOutlined, ApartmentOutlined, DownOutlined, HistoryOutlined, ReloadOutlined, RobotOutlined} from '@ant-design/icons';
 import type {Json} from '@/lib/api';
 import {supplementalFields} from '@/lib/conversation-inputs';
+
+import TaskSymbol from './task-symbol';
 
 function type(item:Json){
   return item.primary?'主智能体':item.kind==='workflow'?'工作流':item.workflow_agent?'带工作流的智能体':'智能体';
@@ -48,15 +50,6 @@ export function TaskChoice({items,selected,busy,loading,change,refresh,history,p
 
 // Build only from the current user's conversation catalogue. A task card never
 // executes anything. A project name provides a visual cue, not an inferred permission.
-function taskIcon(item:Json){
-  const name=item.name;
-  if(item.primary)return icon(item);
-  if(/预测|趋势|分析|现金流/.test(name))return <LineChartOutlined/>;
-  if(/报销|核对|审核|审阅|核验/.test(name))return <AuditOutlined/>;
-  if(/比选|对比|比较|合同|方案/.test(name))return <PartitionOutlined/>;
-  return icon(item);
-}
-
 export function TaskShelf({items,disabled,onChoose,expanded=false}:{
   items:Json[];onChoose:(id:string)=>void; disabled:boolean;expanded?:boolean;
 }){
@@ -68,9 +61,9 @@ export function TaskShelf({items,disabled,onChoose,expanded=false}:{
   const close=()=>{all(false);setQuery('');setKind('all');};
   const select=(id:string)=>{close();onChoose(id);};
   if(!items.length)return null;
-  const render=(item:Json,id:number)=><button type="button" className="task-tile" key={item.id} disabled={disabled}
-      onClick={()=>select(item.id)} title={item.name+' · '+hint(item)} aria-label={'选择'+item.name} data-tint={id%3}>
-      <span className="task-symbol">{taskIcon(item)}</span>
+  const render=(item:Json)=><button type="button" className="task-tile" key={item.id} disabled={disabled}
+      onClick={()=>select(item.id)} title={item.name+' · '+hint(item)} aria-label={'选择'+item.name}>
+      <TaskSymbol name={item.name} agent={item.kind!=='workflow'}/>
       <span className="task-summary"><strong>{item.name}</strong><small>{hint(item)}</small></span>
       <ArrowRightOutlined className="task-forward"/>
     </button>;
@@ -122,33 +115,9 @@ export function AnswerJump({primary}:{primary:boolean}){
   </div>;
 }
 
-// The three folds form the Y mark. No remote assets or spinning decoration.
 export function TaskHeading(){
   return <div className="task-heading">
-    <svg width="144" height="90" viewBox="0 0 144 90" aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id="yai-left" x1="0.18" y1="0" x2=".79" y2="1">
-          <stop stopColor="#79afff"/><stop offset=".5" stopColor="#6996f4"/><stop offset="1" stopColor="#305fc2"/>
-        </linearGradient>
-        <linearGradient id="yai-light" x1=".6" y1=".08" x2=".22" y2=".86">
-          <stop stopColor="#a1ddff"/><stop offset=".55" stopColor="#7694fc"/><stop offset="1" stopColor="#4964ce"/>
-        </linearGradient>
-        <linearGradient id="yai-base" x1=".25" y1=".12" x2=".9" y2=".94">
-          <stop stopColor="#3444a7"/><stop offset=".68" stopColor="#647de8"/><stop offset="1" stopColor="#abbefc"/>
-        </linearGradient>
-      </defs>
-      <g transform="translate(72 46) rotate(-17)" fill="none" stroke="#87a7e9" strokeWidth=".85">
-        <ellipse rx="64" ry="21" opacity=".46"/><ellipse rx="50" ry="30" transform="rotate(50)" opacity=".25"/>
-        <circle cx="54" cy="-11.3" r="2.6" fill="#8eb8ff" stroke="#f6fbff"/><circle cx="-48" cy="14" r="2" fill="#a2b4f8" stroke="none"/>
-      </g>
-      <g className="task-gem">
-        <path fill="url(#yai-left)" d="M37 21q-2-5 3-5h13q7 0 11 7l18 31-10 17z"/>
-        <path fill="#bfe1ff" d="M38 17q2-2 7-2h10q7 0 11 8l12 21-4-2-11-19q-3-6-10-6z"/>
-        <path fill="url(#yai-base)" d="M61 57l14-24 11 16-15 26q-2 3-5 3H49q-4 0-2-4z"/>
-        <path fill="url(#yai-light)" d="M46 76c5-12 10-19 24-39l9-14q5-8 13-8h13q6 0 2 6L95 40Q90 49 78 52C63 57 55 62 46 76"/>
-        <path fill="#e6f3ff" opacity=".7" d="M46 76c9-14 15-20 32-25Q89 48 95 39l13-20-13 22Q89 50 78 53q-22 6-32 23"/>
-      </g>
-    </svg>
+    <span className="task-gem" aria-hidden="true"/>
     <h1>有什么可以帮你？</h1>
   </div>;
 }

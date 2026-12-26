@@ -18,6 +18,8 @@ MIME = {'docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.
         'pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation'}
 P = 'http://schemas.openxmlformats.org/presentationml/2006/main'
 A = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+# Office uses a separate graphicData URI to recognize a native table.
+TABLE_URI = 'http://schemas.openxmlformats.org/drawingml/2006/table'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 PKG = 'http://schemas.openxmlformats.org/package/2006/relationships'
 CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
@@ -82,9 +84,12 @@ def _word(data):
     section.left_margin = section.right_margin = Inches(.85)
     for name, size in [('Normal', 11), ('Title', 24), ('Subtitle', 11), ('Heading 1', 16)]:
         style = document.styles[name]
-        style.font.name, style.font.size, style.font.color.rgb = 'Arial', Pt(size), RGBColor(0, 0, 0)
+        style.font.name, style.font.size, style.font.color.rgb = 'Microsoft YaHei', Pt(size), RGBColor(0, 0, 0)
         style.element.get_or_add_rPr().get_or_add_rFonts().set(qn('w:eastAsia'), 'Microsoft YaHei')
         style.paragraph_format.space_after = Pt(8)
+    document.styles['Subtitle'].font.italic = False
+    document.styles['Subtitle'].font.color.rgb = RGBColor.from_string('59636F')
+    document.styles['Heading 1'].font.color.rgb = RGBColor.from_string('2E4153')
     document.add_paragraph(data.title, 'Title')
     if data.subtitle:
         document.add_paragraph(data.subtitle, 'Subtitle')
@@ -102,6 +107,9 @@ def _word(data):
             table.autofit = False
             for cell, value in zip(table.rows[0].cells, source.table.headers):
                 cell.text = value
+                shading = OxmlElement('w:shd')
+                shading.set(qn('w:fill'), 'EAF0F4')
+                cell._tc.get_or_add_tcPr().append(shading)
                 for run in cell.paragraphs[0].runs:
                     run.bold = True
             repeat = OxmlElement('w:tblHeader')
@@ -128,6 +136,7 @@ def _excel(data):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
+    from .renderers import configure_print
     workbook = Workbook()
     workbook.remove(workbook.active)
     workbook.properties.title = data.title
@@ -148,7 +157,7 @@ def _excel(data):
         for index, column in enumerate(source.columns, 1):
             cell = sheet.cell(4, index, column.name)
             cell.data_type = 's'
-            cell.fill = PatternFill('solid', fgColor='17365D')
+            cell.fill = PatternFill('solid', fgColor='405E78')
             cell.font = Font(name='Microsoft YaHei', bold=True, color='FFFFFF', size=11)
             cell.alignment = Alignment(vertical='center', wrap_text=True)
             col_width = min(48, max(16, width(column.name)+4, max((width(str(row[index-1]))+4 for row in source.rows), default=0)))
@@ -178,6 +187,7 @@ def _excel(data):
                     cell.fill = PatternFill('solid', fgColor='F3F6FA')
                 cell.number_format = {'integer': '#,##0', 'number': '#,##0.00', 'date': 'yyyy-mm-dd'}.get(column.type, 'General')
         sheet.auto_filter.ref = f'A4:{get_column_letter(len(source.columns))}{len(source.rows)+4}'
+        configure_print(sheet, repeat_rows='4:4')
     output = BytesIO()
     workbook.save(output)
     return _normalize(output.getvalue())
@@ -188,7 +198,7 @@ def _sub(parent, namespace, tag, attributes=None, text=None):
         node.text = text
     return node
 
-def _textbox(tree, *, identifier, name, x, y, w, h, values, size, bold=False, color='172B4D', bullets=False):
+def _textbox(tree, *, identifier, name, x, y, w, h, values, size, bold=False, color='273645', bullets=False):
     shape = _sub(tree, P, 'sp')
     nv = _sub(shape, P, 'nvSpPr')
     _sub(nv, P, 'cNvPr', {'id': str(identifier), 'name': name})
@@ -231,7 +241,7 @@ def _slide_table(tree, table, y):
     transform = _sub(frame, P, 'xfrm')
     _sub(transform, A, 'off', {'x': str(72*9525), 'y': str(y*9525)})
     _sub(transform, A, 'ext', {'cx': str(1136*9525), 'cy': str((len(table.rows)+1)*64*9525)})
-    graphic = _sub(_sub(frame, A, 'graphic'), A, 'graphicData', {'uri': A+'/table'})
+    graphic = _sub(_sub(frame, A, 'graphic'), A, 'graphicData', {'uri': TABLE_URI})
     native = _sub(graphic, A, 'tbl')
     _sub(native, A, 'tblPr', {'firstRow': '1', 'bandRow': '1'})
     grid = _sub(native, A, 'tblGrid')
@@ -246,14 +256,14 @@ def _slide_table(tree, table, y):
             _sub(body, A, 'lstStyle')
             run = _sub(_sub(body, A, 'p'), A, 'r')
             style = _sub(run, A, 'rPr', {'lang': 'zh-CN', 'sz': '1650', 'b': '1' if index == 0 else '0'})
-            _sub(_sub(style, A, 'solidFill'), A, 'srgbClr', {'val': 'FFFFFF' if index == 0 else '172B4D'})
+            _sub(_sub(style, A, 'solidFill'), A, 'srgbClr', {'val': 'FFFFFF' if index == 0 else '273645'})
             _sub(style, A, 'latin', {'typeface': 'Arial'})
             _sub(style, A, 'ea', {'typeface': 'Microsoft YaHei'})
             _sub(run, A, 't', text=value)
             properties = _sub(cell, A, 'tcPr', {'marL': '114300', 'marR': '114300', 'marT': '76200', 'marB': '76200', 'anchor': 'ctr'})
-            _sub(_sub(properties, A, 'solidFill'), A, 'srgbClr', {'val': '17365D' if index == 0 else 'F3F6FA' if index%2 else 'FFFFFF'})
             for edge in ('lnL', 'lnR', 'lnT', 'lnB'):
                 _sub(_sub(_sub(properties, A, edge, {'w': '9525'}), A, 'solidFill'), A, 'srgbClr', {'val': 'D9D9D9'})
+            _sub(_sub(properties, A, 'solidFill'), A, 'srgbClr', {'val': '405E78' if index == 0 else 'F3F6FA' if index%2 else 'FFFFFF'})
 
 def _xml(value):
     if value.tag == '{'+CT+'}Types':

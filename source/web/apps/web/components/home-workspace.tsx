@@ -4,7 +4,7 @@ import {useDraftDialog,useProtectChanges} from './form-guide';
 import {App as HomeApp,Popconfirm} from 'antd';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {Alert,Button,Select,Skeleton,Tag} from 'antd';
-import {DatabaseOutlined,HistoryOutlined,ReloadOutlined,RobotOutlined} from '@ant-design/icons';
+import {EditOutlined,PlusOutlined,DatabaseOutlined,HistoryOutlined,ReloadOutlined,RobotOutlined} from '@ant-design/icons';
 import {currentIdentityEpoch,Json,list,reportClientError,send} from '@/lib/api';
 import {formatError,type FormattedError} from '@/lib/errors';
 import {canOpenPage} from '@/lib/permissions';
@@ -127,24 +127,25 @@ function Conversation({user,permissionsChecking,onNavigate}:{user:Json;permissio
  const choices=items.length>0&&<TaskChoice items={items} selected={agentId} busy={isSending} loading={loading||permissionsChecking}
    change={id=>void switchProject(id)} refresh={()=>void refreshChoices()} history={can('runs')?runHref(project):undefined} project={!!project}/>;
  const others=<TaskShelf items={items.filter(item=>item.id!==agentId)} disabled={locked||loading} onChoose={id=>void switchProject(id)}/>;
+ const answerActions=run&&['succeeded','cancelled','failed','interrupted'].includes(run.status)&&!run.metadata_only&&
+   <>
+        {lastAttempt&&(lastAttempt.message.text||lastAttempt.message.attachments.length>0)&&<Button type="text" aria-label="修改原问题" icon={<EditOutlined aria-hidden="true"/>} disabled={projectDraft||locked}
+          onClick={()=>edit({...lastAttempt.message,manual:lastAttempt.manual,agentId:lastAttempt.agentId})}>修改原问题</Button>}
+        <Button type="text" aria-label="开始新任务" icon={<PlusOutlined aria-hidden="true"/>} disabled={locked||projectDraft} onClick={()=>{setRun(undefined);setLastAttempt(undefined);edit(undefined);
+          requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.home-stack .chat-composer textarea')?.focus());}}>开始新任务</Button>
+   </>;
  return <div className="home-stack" data-reading={reading}>
   <section className="home-hero conversation-hero" aria-label="工作台">
     {!reading?<TaskHeading/>:<AnswerJump key={agentId} primary={false}/>}
   {run&&<section ref={answer} className="task-result" aria-label="任务结果">{lastAttempt&&<div className="chat-sent-message"><p>{lastAttempt.message.text||({image:'图片消息',audio:'语音消息',file:'文件消息',mixed:'附件消息'} as Json)[lastAttempt.message.type]}</p>{lastAttempt.message.attachments.map(a=><Tag key={a.id}>{a.filename}</Tag>)}</div>}
-    <RunAnswer key={run.id} run={run} update={track} canRead={can('runs')}
+    <RunAnswer actions={answerActions} key={run.id} run={run} update={track} canRead={can('runs')}
       scope={lastAttempt ? {kind:lastAttempt.kind,id:lastAttempt.agentId} : project}/>
     {run.status==='outcome_unknown'&&<Popconfirm title="已经核对这次运行了吗？"
       description="这里只会清空工作台，不会取消或重做之前的任务。未确认结果前，请不要再次提交相同内容。"
       okText="已核对，开始新任务" cancelText="返回核对"
       onConfirm={()=>{if(agentId)activeRuns.current.delete(agentId);setLastAttempt(undefined);setRun(undefined);edit(undefined);}}>
       <Button type="text">核对后开始新任务</Button></Popconfirm>}
-    {['succeeded','cancelled','failed','interrupted'].includes(run.status)&&!run.metadata_only&&
-      <div className="answer-next">
-        {lastAttempt&&(lastAttempt.message.text||lastAttempt.message.attachments.length>0)&&<Button type="text" disabled={projectDraft||locked}
-          onClick={()=>edit({...lastAttempt.message,manual:lastAttempt.manual,agentId:lastAttempt.agentId})}>修改原问题</Button>}
-        <Button type="text" disabled={locked||projectDraft} onClick={()=>{setRun(undefined);setLastAttempt(undefined);edit(undefined);
-          requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('.home-stack .chat-composer textarea')?.focus());}}>开始新任务</Button>
-      </div>}
+
   </section>}
 
     <ErrorBanner error={error}/>

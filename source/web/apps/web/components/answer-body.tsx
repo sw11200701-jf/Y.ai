@@ -47,9 +47,14 @@ export function chartColumns(head:string[],rows:string[][]):Series[]{
   return candidates.filter(item=>candidates.filter(other=>other.label===item.label).length===1);
 }
 
-function Plot({head,rows,series}:{head:string[];rows:string[][];series:Series}){
+function Plot({head,rows,series,metrics}:{head:string[];rows:string[][];series:Series;metrics:Series[]}){
   const id=useId().replace(/[^a-z0-9_-]/gi,'');
   const {column,values}=series;
+  // Details come straight from this row. Never aggregate or round a displayed value.
+  const [rowName,selectRow]=useState<string>();
+  const selected=rows.find(row=>plain(row[0])===rowName);
+  const compare=metrics.length>1;
+  const panel='plot-'+id;
   const low=Math.min(...values,0),high=Math.max(...values,0);
   const y=(value:number)=>100-100*(value-low)/(high-low||1);
   const zero=y(0);
@@ -60,26 +65,43 @@ function Plot({head,rows,series}:{head:string[];rows:string[][];series:Series}){
   const step=Math.max(52,...rows.map(r=>Math.max(width(r[column])+16,width(r[0])+10)));
   const pts=values.map((v,i)=>({x:(i+.5)*100/rows.length,y:y(v)}));
   const coords=pts.map(p=>[p.x,p.y].join(',')).join(' ');
-  return <div className="result-plot" tabIndex={0} role="region" aria-label={series.label+'，按原表顺序展示'}>
+  return <><div className="result-plot" tabIndex={0} role="region" aria-label={series.label+'，按原表顺序展示'}>
     <div className="plot-surface" style={{minWidth:rows.length*step,gridTemplateColumns:'repeat('+rows.length+',minmax(0,1fr))'}}>
       <div className="plot-graph" aria-hidden="true">
         <i className="plot-zero" style={{top:zero+'%'}}/>
         {trend&&<svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
           <defs><linearGradient id={'wash'+id} x1="0" x2="0" y1="0" y2="1">
-            <stop stopColor="#6b98ff" stopOpacity=".22"/><stop offset="1" stopColor="#7fa5ff" stopOpacity=".03"/>
+            <stop stopColor="var(--plot-accent)" stopOpacity=".22"/><stop offset="1" stopColor="var(--plot-accent)" stopOpacity=".03"/>
           </linearGradient></defs>
           <polygon points={pts[0].x+','+zero+' '+coords+' '+pts[pts.length-1].x+','+zero} fill={'url(#wash'+id+')'}/>
-          <polyline points={coords} fill="none" stroke="#4d77d5" strokeWidth="2.6" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
+          <polyline points={coords} fill="none" stroke="var(--plot-accent)" strokeWidth="2.8" strokeLinejoin="round" vectorEffect="non-scaling-stroke"/>
         </svg>}
       </div>
-      {rows.map((row,i)=><div className="plot-column" key={i}>
+      {rows.map((row,i)=><div className="plot-column" key={i} data-active={compare&&selected===row}>
         <span className="plot-period" title={plain(row[0])}>{plain(row[0])}</span>
         <b className="plot-label" style={{top:(!trend&&values[i]<0?zero:pts[i].y)+'%'}}>{plain(row[column])}</b>
         {trend?<i className="plot-dot" style={{top:pts[i].y+'%'}}/>:
          <i className="plot-bar" style={{top:Math.min(pts[i].y,zero)+'%',height:Math.abs(pts[i].y-zero)+'%'}}/>}
+        {compare&&<button type="button" className="plot-pick"
+          aria-label={'查看'+plain(row[0])+'的各项数据'} aria-expanded={selected===row} aria-controls={panel}
+          onKeyDown={e=>{if(e.key==='Escape'&&selected){e.stopPropagation();selectRow(undefined)}}}
+          onClick={()=>selectRow(selected===row?undefined:plain(row[0]))}/>}
       </div>)}
     </div>
-  </div>;
+  </div>
+  {compare&&<div id={panel} className="plot-readout" aria-live="polite" aria-atomic="true">
+    {selected?<><strong>{plain(selected[0])}</strong>
+      <dl>{metrics.map(m=><div key={m.column} data-chosen={column===m.column}>
+        <dt>{m.label}</dt><dd>{plain(selected[m.column])}</dd>
+      </div>)}</dl>
+      <button type="button" aria-label="收起所选数据" onClick={e=>{
+        const figure=e.currentTarget.closest('figure');
+        figure?.querySelector<HTMLButtonElement>('.plot-pick[aria-expanded=true]')?.focus({preventScroll:true});
+        selectRow(undefined);
+      }}>×</button>
+    </>:<span>{trend?'点选图中的日期或时段，查看当期数据':'点选柱形，查看对应数据'}</span>}
+  </div>}
+  </>;
 }
 
 export function ResultTable({head,rows,format=true,mark,plot=true}:{head:string[];rows:string[][];format?:boolean;mark?:Annotation;plot?:boolean}){
@@ -100,7 +122,7 @@ export function ResultTable({head,rows,format=true,mark,plot=true}:{head:string[
         <button type="button" aria-pressed={!chart} onClick={()=>switchTo('table')}>明细</button>
       </div>
     </figcaption>}
-    {chart?<Plot head={head} rows={rows} series={chosen}/>:
+    {chart?<Plot head={head} rows={rows} series={chosen} metrics={series}/>:
       <div className="answer-grid" role="region" tabIndex={0} aria-label="结果表格">
         <table><thead><tr>{head.map((x,j)=><th key={j} scope="col">{show(x)}</th>)}</tr></thead>
           <tbody>{rows.map((row,k)=><tr key={k}>{row.map((x,j)=>

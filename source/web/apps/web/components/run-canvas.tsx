@@ -89,7 +89,7 @@ export default function RunCanvas({run, events, refresh}: {run: Json; events: St
     const bypassed = target?.state === 'skipped' || source?.state === 'skipped' || (typeof choice === 'string' && choice !== port);
     return {id:edgeKey(e), source:e.source, target:e.target, sourceHandle:port, targetHandle:e.target_port || 'default',
       label:source && port !== 'default' ? branchName(source,port) : undefined,
-      style:{stroke:bypassed ? '#b1becd' : 'var(--primary, #718ba9)',strokeWidth:1.7,strokeDasharray:bypassed ? '5 5' : undefined}};
+      style:{stroke:bypassed ? '#bfc2ca' : 'var(--primary, #858991)',strokeWidth:1.7,strokeDasharray:bypassed ? '5 5' : undefined}};
   }), [graph]);
   const fit = () => {
     const el = canvas.current;
@@ -157,8 +157,8 @@ export default function RunCanvas({run, events, refresh}: {run: Json; events: St
             minZoom={0.01} maxZoom={2} fitView fitViewOptions={{padding:.2,maxZoom:1}}
             ariaLabelConfig={titles} attributionPosition="bottom-right">
             <CanvasViewport container={canvas} session={scope.length}/>
-            <Background gap={24} color="color-mix(in srgb, var(--text-muted, #717d8e) 22%, transparent)"/>
-            <MiniMap pannable zoomable style={{width:130,height:90}} nodeColor={node => node.selected ? '#426299' : '#95a8bf'}/>
+            <Background gap={24} color="color-mix(in srgb, var(--text-muted, #686972) 22%, transparent)"/>
+            <MiniMap pannable zoomable style={{width:130,height:90}} nodeColor={node => node.selected ? '#5a799a' : '#a2a4ae'}/>
             <Controls position="top-left" showInteractive={false} onFitView={fit}/>
           </ReactFlow>
           <div className={styles.legend}>

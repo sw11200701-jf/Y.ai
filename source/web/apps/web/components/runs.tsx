@@ -9,7 +9,7 @@ import { canOpenPage } from '@/lib/permissions';
 import {conversationChoices} from '@/lib/conversation-home';
 import { approvalHref, runFilters, runHref, runListPage, selectedRunAsset, type RunAsset } from '@/lib/run-links';
 import { useSession } from './auth-gate';
-import { Artifacts, ErrorBanner, PageTitle, Status, SupportReference } from './shared';
+import { ErrorBanner, PageTitle, Status, SupportReference } from './shared';
 import RunReport from './run-report';
 import DatasetResult from './dataset-result';
 import RunCanvas from './run-canvas';
@@ -180,8 +180,7 @@ function RunDetail({id,scope,user,onNavigate}: PageProps & {id:string}) {
             </div>
             {!results && <p>{busy ? '正在读取结果…' : run.status === 'succeeded' ? '没有单独保存最终结果。可点开画布中的步骤查看。'
               : '还没有最终结果。可回到画布查看当前进度。'}</p>}
-            {Boolean(run.presentations?.length || Object.keys(outputs || {}).length) && <RunReport run={run}/>}
-            {files.length > 0 && <Artifacts items={files} runId={id} onError={message=>setError(formatError(message))}/>}
+            {Boolean(files.length || run.presentations?.length || Object.keys(outputs || {}).length) && <RunReport run={run} files={files}/>}
             {dataset && <DatasetResult dataset={dataset} chartSpec={run.chart_spec}/>}
           </section>
         </div>}

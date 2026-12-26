@@ -1,12 +1,13 @@
 'use client';
-import {useEffect, useState} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import {Alert, Button, Space} from 'antd';
 import {currentIdentityEpoch, list, request, type Json} from '@/lib/api';
-import {formatError, type FormattedError} from '@/lib/errors';
+import {formatError} from '@/lib/errors';
 import {runHref, type RunAsset} from '@/lib/run-links';
-import {Artifacts, ErrorBanner, Status} from './shared';
+import {ErrorBanner, Status} from './shared';
 import RunReport from './run-report';
-import ResultContent from './result-content';
+import dynamic from 'next/dynamic';
+const DatasetResult = dynamic(() => import('./dataset-result'));
 
 const following = new Set(['pending','queued','running','resuming','paused','waiting_approval']);
 
@@ -28,13 +29,13 @@ function Waiting({message,canRead}:{message:string;canRead:boolean}){
   </div>;
 }
 
-export default function RunAnswer({run, update, scope, canRead}: {
+export default function RunAnswer({run, update, scope, canRead, actions}: {
+  actions?:ReactNode;
   run: Json; update:(value:Json)=>void; scope?:RunAsset; canRead:boolean;
 }) {
   const [files, setFiles] = useState<Json[]>([]);
   const [data, setData] = useState<Json>();
   const [issue, setIssue] = useState('');
-  const [download, setDownload] = useState<FormattedError|string>();
   const [retry, setRetry] = useState(0);
   const {id, status, metadata_only: limited, dataset_id: dataset} = run;
   const path = '/runs/' + encodeURIComponent(id);
@@ -98,13 +99,13 @@ export default function RunAnswer({run, update, scope, canRead}: {
         message={issue || '结果还没有确认，请先核对进度，避免重复提交。'}
         action={<Button size="small" onClick={()=>setRetry(n=>n+1)}>{status === 'succeeded' ? '重新读取' : '刷新进度'}</Button>}/>}
       {!pending && (run.error ? <ErrorBanner error={formatError(run.error)}/> : status === 'succeeded' ? <>
-        <RunReport run={run}/>
-        {data && <details><summary>结果数据</summary><ResultContent value={data}/></details>}
-        {download && <ErrorBanner error={download}/>}
-        {files.length > 0 && <Artifacts items={files} runId={id} onError={setDownload}/>}
+        <RunReport run={run} files={files} actions={actions}/>
+        {data && data.id === dataset && <DatasetResult dataset={data} chartSpec={run.chart_spec}/> }
       </> : !issue && (processing.has(status)
          ? <Waiting message={message[status]} canRead={canRead}/>
          : <p className="subtle" role="status">{message[status] || '状态暂时无法确认，请先查看运行进度。'}</p>))}
     </>}
+    {actions&&(limited||pending||run.error||status!=='succeeded')&&
+      <div className="answer-next">{actions}</div>}
   </>;
 }

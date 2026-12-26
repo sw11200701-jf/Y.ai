@@ -1,4 +1,5 @@
 'use client';
+import {revealComposer} from './reveal-composer';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dropdown, Tooltip } from 'antd';
 import { AudioOutlined, CloseOutlined, FileOutlined, LoadingOutlined, PaperClipOutlined, ReloadOutlined, ArrowUpOutlined } from '@ant-design/icons';
@@ -34,8 +35,9 @@ export default function ChatComposer({disabled,busy,onSend,onText,identityKey,in
     setItems(editQuestion.attachments.map(metadata=>({key:metadata.id,metadata,status:'ready'})));
     setText(editQuestion.text);
     onText(editQuestion.text);
-    textarea.current.focus();
-    requestAnimationFrame(()=>textarea.current?.closest('.task-box')?.scrollIntoView({block:'nearest'}));
+    const field=textarea.current;
+    field.focus({preventScroll:true});
+    return revealComposer(field);
   },[editQuestion]);
   async function send(){
     if(locked||failed||validation||pending.current)return;

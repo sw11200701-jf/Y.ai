@@ -1,11 +1,11 @@
 .navigation{position:relative;isolation:isolate;flex-shrink:0}
-.indicator{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border:1px solid #fff;border-radius:12px;background:linear-gradient(155deg,#fcfdff,#edf3ff);box-shadow:0 3px 10px #4a63b112,inset 0 1px 0 #fff}
+.indicator{position:absolute;left:0;top:0;z-index:0;pointer-events:none;border:1px solid #fff;border-radius:12px;background:linear-gradient(155deg,#fcfdff,#ebf0f5);box-shadow:0 3px 10px #17172112,inset 0 1px 0 #fff}
 .navigation[data-animated=true] .indicator{transition:transform 240ms cubic-bezier(.22,.8,.25,1),width 220ms ease,height 220ms ease}
 .navigation .item{position:relative;z-index:1;cursor:pointer;transition:color 150ms ease,background-color 150ms ease,transform 120ms ease;white-space:nowrap}
 .navigation .item:global(.active){background:transparent;box-shadow:none;border-color:transparent}
 .navigation .item:active{transform:scale(.985)}
-.navigation .item:focus-visible{outline:2px solid #7b91b1;outline-offset:-2px}
-.indicator::before{content:"";position:absolute;inset:8px auto 8px 0;width:3px;border-radius:4px;background:#7a9bd6}
+.navigation .item:focus-visible{outline:2px solid #606066;outline-offset:-2px}
+.indicator::before{content:"";position:absolute;inset:8px auto 8px 0;width:3px;border-radius:4px;background:#8098b1}
 .group{padding:9px 11px 4px;color:var(--text-muted);font-size:11px;font-weight:600}
 .pageFrame{min-width:0;animation:page-in 180ms cubic-bezier(.22,.8,.25,1)}
 .canvasFrame{display:contents}
