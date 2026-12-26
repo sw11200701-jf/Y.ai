@@ -7,7 +7,13 @@ import { decimal, type Json, ratioText } from '@/lib/api';
 import { JsonView } from './shared';
 
 const moneyUnits: Record<string, string> = { CNY: '人民币元', EUR: '欧元', HKD: '港元', USD: '美元' };
-const colors = ['#547394', '#79988f', '#ab8f73', '#837f9e'];
+const colors = [
+  ['#74b9e5', '#addcf5'], ['#68c6b1', '#a0e1ce'],
+  ['#eeb67a', '#ffdeaa'], ['#aaa3e2', '#d3ccf5'],
+].map(([from, to]) => new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+  { offset: 0, color: from }, { offset: 1, color: to },
+]));
+const contrastColors = ['#266598', '#16765f', '#9c5013', '#7356a3'];
 const amount = (row: Json, period: string) => row[period] ?? row.values?.[period] ?? null;
 function money(value: unknown) {
   // Pad to cents without losing significant digits or converting money to a JS number.
@@ -46,12 +52,14 @@ function Trend({ rows, periods, unit }: { rows: Json[]; periods: string[]; unit:
   useEffect(() => {
     if (!ref.current) return;
     const chart = echarts.init(ref.current);
-    chart.setOption({
-      animation: false, color: colors,
-      textStyle: { fontFamily: getComputedStyle(ref.current).fontFamily, color: '#55565c' },
+    const fontFamily = getComputedStyle(ref.current).fontFamily;
+    const contrast = window.matchMedia('(prefers-contrast: more), (forced-colors: active)');
+    const draw = () => chart.setOption({
+      animation: false, color: contrast.matches ? contrastColors : colors,
+      textStyle: { fontFamily, color: '#49687a' },
       tooltip: {
         trigger: 'axis', confine: true, renderMode: 'richText',
-        axisPointer: { type: 'shadow', shadowStyle: { color: '#1d1d1f08' } },
+        axisPointer: { type: 'shadow', shadowStyle: { color: '#80bfe222' } },
         formatter: (items: unknown) => {
           const entries = (Array.isArray(items) ? items : [items]) as Json[];
           return [entries[0]?.axisValueLabel, ...entries.map(item => {
@@ -60,13 +68,13 @@ function Trend({ rows, periods, unit }: { rows: Json[]; periods: string[]; unit:
           })].join('\n');
         },
       },
-      legend: { bottom: 0, type: 'scroll', icon: 'roundRect', itemWidth: 12, itemHeight: 8, itemGap: 20 },
+      legend: { textStyle: { color: '#435f73' }, bottom: 0, type: 'scroll', icon: 'roundRect', itemWidth: 12, itemHeight: 8, itemGap: 20 },
       grid: { left: 4, right: 8, top: 19, bottom: 44, containLabel: true },
       xAxis: { type: 'category', data: periods, axisTick: { show: false },
-        axisLine: { lineStyle: { color: '#d8d8dc' } }, axisLabel: { color: '#56565b', hideOverlap: true } },
-      yAxis: { type: 'value', axisLabel: { color: '#626268', fontSize: 11, formatter: (n: number) =>
+        axisLine: { lineStyle: { color: '#d2e4ee' } }, axisLabel: { color: '#526f81', hideOverlap: true } },
+      yAxis: { type: 'value', axisLabel: { color: '#556f80', fontSize: 11, formatter: (n: number) =>
         new Intl.NumberFormat('zh-CN', {notation: 'compact', maximumSignificantDigits: 4}).format(n) },
-        splitLine: { lineStyle: { color: '#e9e9ec', type: 'dashed' } } },
+        splitLine: { lineStyle: { color: '#e2eef5', type: 'dashed' } } },
       series: rows.map(row => ({
         name: row.label, type: 'bar', barMaxWidth: 38, barGap: '14%',
         data: periods.map(period => {
@@ -77,9 +85,15 @@ function Trend({ rows, periods, unit }: { rows: Json[]; periods: string[]; unit:
         }),
       })),
     });
+    draw();
+    contrast.addEventListener('change', draw);
     const observer = new ResizeObserver(() => chart.resize());
     observer.observe(ref.current);
-    return () => { observer.disconnect(); chart.dispose(); };
+    return () => {
+      contrast.removeEventListener('change', draw);
+      observer.disconnect();
+      chart.dispose();
+    };
   }, [rows, periods, unit]);
   return <div ref={ref} className="annual-chart" role="img"
     aria-label={rows.map(r => r.label).join('、') + '年度趋势，具体数字见年度明细'} />;
