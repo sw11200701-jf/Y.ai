@@ -20,7 +20,7 @@ function promptKey(entries:[string,Json][]) {
   if (entries.length===1 && plain.length===1) {
     const [key,f] = plain[0];
     // A project number, date or account should not receive a whole sentence.
-    if (!/(?:^|_)(?:id|code|no|number|date|email|phone|name|account|company|project)(?:$|_)|编号|单号|申请号|日期|名称|客户|账号|邮箱|手机/i.test(key+'_'+(f.title||''))) return key;
+    if (!intent([key,f]) && !/(?:^|_)(?:id|code|no|number|date|email|phone|name|account|company|project)(?:$|_)|编号|单号|申请号|日期|名称|客户|账号|邮箱|手机/i.test(key+'_'+(f.title||''))) return key;
   }
 }
 
@@ -75,6 +75,79 @@ function scalar(value:string, field:Json) {
   }
   if(field.type==='string')return value;
   if(field.type==='null'&&value==='null')return null;
+}
+
+// Limit shorthand to unambiguous clauses and units actually declared by the
+// project. No model, remote call, field creation or currency conversion.
+type Entry = [string,Json];
+function intent([key,f]:Entry):string|undefined {
+  if(f.pattern||f.format||f.enum||!['string','integer','number'].includes(f.type))return;
+  const title=String(f.title||key).trim();
+  const unit=/[（(](万元|元|天|周|个月|笔|份|%)[）)]$/.exec(title)?.[1];
+  if(unit)return unit;
+  if(f.type!=='string')return;
+  if(/^(?:申请部门|报销部门|所属部门|部门|department)$/i.test(title))return 'department';
+  if(/^(?:票据|资料|凭证|附件)(?:情况|状态|是否齐全)$/.test(title))return 'documents';
+}
+function shorthand(entries:Entry[],key:string,f:Json,text:string):string[]{
+  const mode=intent([key,f]);
+  if(!mode||entries.filter(entry=>intent(entry)===mode).length!==1)return [];
+  const matches:string[]=[];
+  if(mode==='department'){
+    const pattern=/(?:^|[\n，,。;；])\s*(?:请帮我核对|请核对|请审核|请为|我在|我们是)?\s*([\u3400-\u9fffA-Za-z0-9]{1,14}部(?:门)?)(?=\s*(?:申请|报销|提交|的|，|,|。|；|;|\n|$))/gu;
+    for(const hit of text.matchAll(pattern)){
+      const name=hit[1];
+      if(!/^(?:请|帮|我|为|不是|来自)|(?:和|以及|而非|不是|改成|改为|还是|或者|并非|不是)/.test(name))matches.push(name);
+    }
+    if((text.match(/部(?:门)?/gu)||[]).length!==matches.length)return [];
+  } else if(mode==='documents'){
+    const title=String(f.title||'').slice(0,2);
+    for(const line of text.split(/[，,。;；\n]/u)){
+      const match=/^\s*(凭证|票据|资料|附件)(?:情况|状态)?\s*(?:已|均|都)?\s*(齐全|缺件|不齐全|不齐|缺失|完整|不完整|待补充)\s*$/.exec(line);
+      if(match&&match[1]===title)matches.push(match[2]);
+    }
+    if(text.split(title).length-1!==matches.length)return [];
+  } else {
+    const title=String(f.title).replace(/[（(][^（）()]+[）)]$/u,'').trim();
+    const verbs=[title];
+    if(title==='报销金额')verbs.push('报销','报销了','报销共计','报销合计');
+    if(title==='融资金额'||title==='融资本金')verbs.push('融资');
+    if(title==='借款金额'||title==='借款本金')verbs.push('借款');
+    const amounts=[...text.matchAll(/([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(亿元|万元|元|天|周|个月|笔|份|%|％)/gu)];
+    const money=(unit:string)=>['元','万元','亿元'].includes(unit);
+    const quantities=amounts.filter(hit=>hit[2].replace('％','%')===mode || money(mode)&&money(hit[2]));
+    if(quantities.length!==1)return [];
+    const hit=quantities[0];
+    if(hit[2].replace('％','%')!==mode)return [];
+    const before=text.slice(0,hit.index).trimEnd();
+    const after=text.slice((hit.index||0)+hit[0].length);
+    if(!/^\s*($|[,，。;；\n])/u.test(after)||/(?:不要|不是|并非|约|不超过|改为|还是|或者|至|~|到)\s*$/u.test(before))return [];
+    if(!verbs.some(verb=>verb&&before.endsWith(verb))||/(?:不|不要|不能|请勿|不再|取消|拒绝|禁止|不得|暂缓|无需|不可)(?:予以)?(?:申请)?(?:报销|借款|融资)/u.test(before))return [];
+    matches.push(hit[1].replaceAll(',',''));
+  }
+  return [...new Set(matches)];
+}
+
+
+// A named amount is different from an unlabeled number. Do not convert units,
+// turn a range into a single number, or rely on a numeric default if in doubt.
+function resolveQuantity(key:string,field:Json,text:string,hits:string[]){
+  const unit=intent([key,field]);
+  if(!unit||['documents','department'].includes(unit))return {hits};
+  const title=field.title||key;
+  if(hits.length===1){
+    const raw=hits[0].replace('％','%');
+    const value=(raw.endsWith(unit)?raw.slice(0,-unit.length):raw).trim();
+    if(!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value))
+      return {hits,issue:'请用'+unit+'填写'+String(title).replace(/[（(][^（()）]+[）)]$/u,'')+'，只填一个数值'};
+    return {hits:[value.replaceAll(',','')]};
+  }
+  if(!hits.length&&/^(?:元|万元)$/.test(unit)){
+    const amounts=text.match(/(?:\d[\d.,]*\d|\d)\s*(?:[亿万千百]?元)/gu)||[];
+    if(amounts.length>1)return {hits,issue:'提到了多笔金额，请指定本次的'+title};
+    if(amounts.length===1)return {hits,issue:'请确认'+title+'，避免用错数值或单位'};
+  }
+  return {hits};
 }
 
 // Accept only declared business fields, even when the user pastes a JSON object.
@@ -143,6 +216,12 @@ export function conversationInputs(schema:Json|undefined, draft:MessageDraft, ma
       continue;
     }
     let hits=labelled(key,f,text);
+    if(!hits.length)hits=shorthand(entries,key,f,text);
+    if(required){
+      const amount=resolveQuantity(key,f,text,hits);
+      if(amount.issue){issues[key]=amount.issue;continue;}
+      hits=amount.hits;
+    }
     const isIdentifier=/(?:^|_)(?:id|code|no|number|project)(?:$|_)|编号|单号|申请号|合同号/i.test(key+'_'+title);
     if(!hits.length && f.type==='string' && !f.enum && !f.pattern && isIdentifier && entries.length===1){
       hits=[...new Set((text.match(/[A-Za-z0-9_-]+/g)||[]).filter(v=>/^[a-z][a-z0-9]*[-_]\d{2,}$/i.test(v)))];

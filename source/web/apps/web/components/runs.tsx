@@ -6,6 +6,7 @@ import { currentIdentityEpoch, list, request, time, type Json } from '@/lib/api'
 import { menuLabels } from '@/lib/ui-labels';
 import { formatError, type FormattedError } from '@/lib/errors';
 import { canOpenPage } from '@/lib/permissions';
+import {conversationChoices} from '@/lib/conversation-home';
 import { approvalHref, runFilters, runHref, runListPage, selectedRunAsset, type RunAsset } from '@/lib/run-links';
 import { useSession } from './auth-gate';
 import { Artifacts, ErrorBanner, PageTitle, Status, SupportReference } from './shared';
@@ -79,9 +80,11 @@ function RunList({scope,user,onNavigate}: PageProps) {
       </Space>}/>
     <ErrorBanner error={error}/>
     <section className="panel">
-      <div className="panel-heading"><h2>{scope ? '本项目的运行' : '运行记录'}</h2>
+      <div className="panel-heading"><h2>{scope ? '本项目的运行' : '最近的任务'}</h2>
         <small>{loading ? '正在读取' : ready ? runs.length + ' 次运行' : '记录未能读取'}</small></div>
-      <RunDirectory runs={runs} scope={scope} assetName={assetName} loading={loading} ready={ready}/>
+      {!loading&&ready&&!error&&!runs.length&&canOpenPage(user,'workbench')&&
+        <Button type="primary" href="?page=workbench">去工作台</Button>}
+      <RunDirectory onNavigate={onNavigate} runs={runs} scope={scope} assetName={assetName} loading={loading} ready={ready}/>
     </section>
   </>;
 }
@@ -102,9 +105,32 @@ function Notice({run,user,onNavigate}: Navigation & {run:Json; user:Json}) {
   return <div className={styles.warning} role="alert"><span>{run.status === 'outcome_unknown' ? '暂时还不能确认这次操作的结果。请点“刷新记录”核对进度，避免重复提交。' : issue.message}</span><SupportReference value={issue.request_id}/></div>;
 }
 
+// An old run does not grant execution rights. Offer a new task only when the
+// original project is still published and usable by the current account.
+function NewTask({id,kind}:{id:string;kind:string}){
+  const [available,setAvailable]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController(),epoch=currentIdentityEpoch();
+    void list('/agents/conversations',{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(10000)])}).then(items=>{
+      if(controller.signal.aborted||epoch!==currentIdentityEpoch())return;
+      setAvailable(conversationChoices(items).some(item=>item.id===id&&item.kind===kind&&item.access?.execute===true));
+    }).catch(()=>{ /* An unavailable shortcut must not obscure the saved result. */ });
+    return ()=>controller.abort();
+  },[id,kind]);
+  return available?<Button type="link" size="small" href={'?page=workbench&project='+encodeURIComponent(id)}
+    title="在工作台打开当前可用的版本，填写后再发送">用这个项目开始新任务</Button>:null;
+}
+
 function RunDetail({id,scope,user,onNavigate}: PageProps & {id:string}) {
   const {run,events,files,dataset,error,setError,busy,missing,read,refresh,act,action} = useRunRecord(id,scope,compactEvents);
-  const [tab, setTab] = useState('canvas');
+  const [tab,setTab] = useState(()=>new URLSearchParams(location.search).get('view')==='results'?'results':'canvas');
+  function showTab(next:string){
+    setTab(next);
+    const query=new URLSearchParams(location.search);
+    if(next==='results')query.set('view','results');else query.delete('view');
+    history.replaceState(history.state,'','?'+query);
+    window.dispatchEvent(new CustomEvent('zhangpu:navigation',{detail:{replace:true,filters:true}}));
+  }
   const back = runHref(scope,undefined,runListPage(location.search),runFilters(location.search));
   const kind = run?.source_asset?.kind || scope?.kind || (run?.request?.agent_id || run?.request?.draft_agent_id ? 'agent' : 'workflow');
   const name = run?.source_asset?.name || run?.workflow_snapshot?.name;
@@ -140,7 +166,7 @@ function RunDetail({id,scope,user,onNavigate}: PageProps & {id:string}) {
         <Button type="link" size="small" disabled={busy||Boolean(action)} onClick={()=>void read()}>重新读取</Button></div>}
       <nav className={styles.tabs} aria-label="运行详情">
         {[['canvas','运行画布'],['results','运行结果'],['more','详细记录']].map(([key,title]) =>
-          <button type="button" key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{title}</button>)}
+          <button type="button" key={key} aria-pressed={tab===key} onClick={()=>showTab(key)}>{title}</button>)}
       </nav>
       <div className={styles.views}>
         <div className={styles.stage} data-hidden={tab!=='canvas'} aria-hidden={tab!=='canvas'} inert={tab!=='canvas'}>
@@ -148,7 +174,10 @@ function RunDetail({id,scope,user,onNavigate}: PageProps & {id:string}) {
         </div>
         {tab === 'results' && <div className={styles.scroll} tabIndex={0} aria-label="运行结果">
           <section className="panel">
-            <div className="panel-heading"><h2>运行结果</h2></div>
+            <div className="panel-heading"><h2>运行结果</h2>
+              {run.status==='succeeded'&&!run.source_asset?.temporary&&run.source_asset?.id&&canOpenPage(user,'workbench')&&
+                <NewTask key={run.source_asset.id} id={run.source_asset.id} kind={kind}/>}
+            </div>
             {!results && <p>{busy ? '正在读取结果…' : run.status === 'succeeded' ? '没有单独保存最终结果。可点开画布中的步骤查看。'
               : '还没有最终结果。可回到画布查看当前进度。'}</p>}
             {Boolean(run.presentations?.length || Object.keys(outputs || {}).length) && <RunReport run={run}/>}

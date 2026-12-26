@@ -12,13 +12,14 @@ const pageSize = 6;
 
 type Props = {
   runs: Json[];
+  onNavigate?:(target:string)=>unknown;
   scope?: RunAsset;
   assetName: string;
   loading: boolean;
   ready: boolean;
 };
 
-export default function RunDirectory({runs, scope, assetName, loading, ready}: Props) {
+export default function RunDirectory({runs, scope, assetName, loading, ready,onNavigate}: Props) {
   const [page, setPage] = useState(() => typeof window === 'undefined' ? 1 : runListPage(location.search));
 const [filters, setFilters] = useState(() => runFilters(typeof window === 'undefined' ? '' : window.location.search));
   const needle = filters.query.trim().toLowerCase();
@@ -34,10 +35,14 @@ const [filters, setFilters] = useState(() => runFilters(typeof window === 'undef
   if (filters.status && !statuses.includes(filters.status)) statuses.push(filters.status);
   const current = Math.min(page, Math.max(1, Math.ceil(matches.length / pageSize)));
   const detailHref = (run: Json) => runHref(scope, run.id, current, filters);
+  function replaceList(url:string){
+    history.replaceState(history.state,'',url);
+    window.dispatchEvent(new CustomEvent('zhangpu:navigation',{detail:{replace:true,filters:true}}));
+  }
   function filter(next: typeof filters) {
     setPage(1);
     setFilters(next);
-    history.replaceState(history.state, '', runHref(scope, undefined, 1, next));
+    replaceList(runHref(scope,undefined,1,next));
   }
   function source(run: Json) {
     const asset = run.source_asset;
@@ -72,14 +77,14 @@ const [filters, setFilters] = useState(() => runFilters(typeof window === 'undef
         style: {cursor: 'pointer'},
         onClick: event => {
           if (!(event.target as HTMLElement).closest('a,button') && !window.getSelection()?.toString()) {
-            window.location.assign(detailHref(run));
+            if(onNavigate)onNavigate(detailHref(run));else window.location.assign(detailHref(run));
           }
         },
       }}
       pagination={{pageSize, current, hideOnSinglePage: true, showSizeChanger: false, showLessItems: true,
         onChange: next => {
           setPage(next);
-          history.replaceState(history.state, '', runHref(scope, undefined, next, filters));
+          replaceList(runHref(scope,undefined,next,filters));
         },
       }}
       columns={[
@@ -87,9 +92,12 @@ const [filters, setFilters] = useState(() => runFilters(typeof window === 'undef
         {title: '状态', dataIndex: 'status', width: 96, render: value => <Status value={value}/>},
         {title: '模式', dataIndex: 'mode', width: 112, render: value => <Tag>{value === 'demo' ? '流程执行' : value === 'model' ? '模型执行' : '未记录'}</Tag>},
         {title: '开始时间', dataIndex: 'created_at', width: 178, render: time},
-        {title: '操作', key: 'detail', width: 92, render: (_,run) => run.metadata_only
+        {title: '操作', key: 'detail', width: 146, render: (_,run) => run.metadata_only
           ? <span>仅状态</span>
-          : <a className="yai-see-run" href={detailHref(run)} aria-label={'查看运行详情 '+(run.source_asset?.name || assetName || '')+' '+time(run.created_at)}>查看画布</a>},
+          : <span className="run-ways">
+            {run.status==='succeeded'&&<a href={detailHref(run)+'&view=results'}
+              aria-label={'查看运行结果 '+(run.source_asset?.name||assetName||'')+' '+time(run.created_at)}>看结果</a>}
+            <a className="yai-see-run" href={detailHref(run)} aria-label={'查看运行详情 '+(run.source_asset?.name || assetName || '')+' '+time(run.created_at)}>查看画布</a></span>},
       ]}
     />
   </div>;

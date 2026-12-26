@@ -216,3 +216,5 @@
   .studio .toolbarActions button.primary{font-weight:650}
   .studio .resizableWorkspace[data-compact=true] .canvasTools{gap:3px}
 }
+.nextStep {display:flex;flex:none;align-items:baseline;flex-wrap:wrap;gap:4px 12px;padding:7px 12px;border-bottom:1px solid var(--studio-line);background:#f5f8fe;color:#2f4b73;font-size:12px}
+.nextStep span {color:var(--text-muted);overflow-wrap:anywhere}

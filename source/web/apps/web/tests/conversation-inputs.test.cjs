@@ -68,3 +68,67 @@ test('never assign one identifier to multiple roles, or trust an attachment defa
   const nested=form({profile:form({weeks:{type:'integer',maximum:13}})});
   assert.ok(recognize(nested,msg('{"profile":{"weeks":14}}')).issues.profile);
 });
+
+test('one sentence fills only the fields named by this project',()=>{
+  const schema=form({department:{type:'string',title:'申请部门'},amount:{type:'string',title:'报销金额（元）'},documents:{type:'string',title:'凭证情况'}});
+  equal(recognize(schema,msg('市场部报销 1,280.00 元，凭证齐全。')),
+    {issues:{},values:{department:'市场部',amount:'1280.00',documents:'齐全'}});
+  equal(recognize(schema,msg('请核对研发部报销了 180 元，凭证待补充。')),
+    {issues:{},values:{department:'研发部',amount:'180',documents:'待补充'}});
+  equal(recognize(schema,msg('申请部门：运营部；报销金额：2,040.00 元；凭证情况：缺件')),
+    {issues:{},values:{department:'运营部',amount:'2040.00',documents:'缺件'}});
+  assert.ok(recognize(schema,msg('财务部和市场部报销 200 元，凭证齐全。')).issues.department);
+  assert.ok(recognize(schema,msg('市场部报销 200 元，凭证齐全，凭证缺件。')).issues.documents);
+  const mixed=msg('财务部报销 200 元，另有 80 元，凭证齐全。');
+  assert.match(recognize(schema,mixed).issues.amount,/多笔/);
+  equal(recognize(schema,mixed,{amount:'200'}).values,{amount:'200',department:'财务部',documents:'齐全'});
+  for(const sample of ['不要报销 200 元','报销 0.9 万元','报销 60 到 70 元','报销金额：1.2 万元','报销金额：60至70元','报销 60 元或 70 元','我有60元','报销 1,20.00 元']){
+    assert.ok(recognize(schema,msg(sample)).issues.amount,sample);
+  }
+});
+test('shorthand never invents the meaning of two amount fields or changes a free text contract',()=>{
+  const request='市场部报销 1,280.00 元，凭证齐全。';
+  const ambiguous=form({before:{type:'number',title:'报销金额（元）'},after:{type:'number',title:'到账金额（元）'}});
+  assert.equal(Object.keys(recognize(ambiguous,msg(request)).issues).length,2);
+  equal(recognize(review,msg(request)),{issues:{},values:{text:request}});
+  const interest=form({rate:{type:'number',title:'利率（%）'}});
+  equal(recognize(interest,msg('利率 3.5%')).values,{rate:3.5});
+});
+test('charting chooses only like-for-like numeric series and ignores identifiers and subtotals',()=>{
+  const {chartColumns}=load('components/answer-body.tsx');
+  const rows=[['第 1 周','1,250.70','120'],['第 2 周','0','121'],['第 3 周','-832.44','122']];
+  const cols=chartColumns(['期间','余额（万元）','交易编号'],rows);
+  equal(cols,[{column:1,label:'余额（万元）',values:[1250.70,0,-832.44]}]);
+  for(const last of ['—','+','1.20万美元','1,2','100元','30万','0002','31%','1e3','<b>5</b>','12abc']){
+    equal(chartColumns(['期间','余额（万元）','序号'],[...rows.slice(0,2),['第 3 周',last,'122']]),[]);
+  }
+  equal(chartColumns(['期间','余额','币种'],rows),[]);
+  equal(chartColumns(['期间','余额','余额'],rows),[]);
+  equal(chartColumns(['机构','利率','序号'],[...rows.slice(0,2),['合计','200','121']]),[]);
+  equal(chartColumns(['公司','利率'],[['甲','0.5%'],['乙','1.2％'],['丙','0.3%']]),
+    [{column:1,label:'利率（%）',values:[0.5,1.2,0.3]}]);
+});
+test('saved report includes remaining business content, not private details or raw traces',()=>{
+  const {answerText}=load('lib/workflow/history-values.ts',{'./labels':{fieldLabel:s=>'字段（'+s+'）'}});
+  const txt=answerText({advice:'先核对凭证',amount:0,verified:false,request_id:'hidden',api_key:'private',rows:[{name:'报销',reasoning_content:'secret'}]});
+  assert.match(txt,/金额：0/);
+  assert.match(txt,/先核对凭证/);assert.match(txt,/报销/);assert.match(txt,/否/);
+  assert.doesNotMatch(txt,/private|hidden|secret|reasoning_content/);
+});
+
+test('entry receipts distinguish a transport wrapper from new business information',()=>{
+  const {entryReceipt,entries,humanField}=load('lib/workflow/history-values.ts',{'./labels':{fieldLabel:s=>'字段（'+s+'）'}});
+  const input={prompt:'核对凭证',inputs:{}};
+  const msg={type:'text',text:input.prompt,inputs:{},attachments:[],attachment_ids:[],capabilities:{requires_vision:false}};
+  const output={...input,message:msg,query:{entity:'',periods:[],metric_codes:[],currency:'CNY',unit:'yuan',scope:'consolidated',batch_id:null}};
+  assert.equal(entryReceipt(input,output),'已收到文字要求。');
+  assert.equal(entryReceipt(input,{...output,message:{...msg,type:'mixed',attachments:[{}]}}),'已收到文字要求和 1 份附件。');
+  assert.equal(entryReceipt(input,{...output,query:{entity:'测试公司'}}),'');
+  assert.equal(entryReceipt(input,{...output,inputs:{金额:0}}),'');
+  assert.equal(entryReceipt(input,{...output,amount:123}),'');
+  assert.equal(entryReceipt(input,{...output,message:{...msg,text:'新要求'}}),'');
+  assert.equal(entryReceipt(input,{message:{text:input.prompt}}),'');
+  assert.equal(humanField('requires_vision',0),'需要识别图片');
+  assert.ok(!entries(msg).some(([k])=>k==='attachments'));
+  assert.ok(entries({attachments:[]}).some(([k])=>k==='attachments'));
+});

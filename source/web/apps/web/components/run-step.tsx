@@ -5,7 +5,7 @@ import type { Json } from '@/lib/api';
 import { formatError } from '@/lib/errors';
 import { publicReasoningDisplay } from '@/lib/workflow/public-reasoning';
 import { elapsed, stepState, type HistoryStep } from '@/lib/workflow/history-graph';
-import { present, sameContent } from '@/lib/workflow/history-values';
+import { entryReceipt, present, sameContent } from '@/lib/workflow/history-values';
 import { portLabel } from './workflow-studio/studio-node';
 import RunValues from './run-values';
 import { SupportReference } from './shared';
@@ -47,6 +47,10 @@ export default function RunStep({step, run, steps, select, enter, close, loading
     : trace?.inputs;
   const terminal = node.type === 'output' || node.type === 'answer';
   const passed = terminal && present(input) && sameContent(input, (trace?.outputs as Json)?.values || trace?.outputs);
+  const completedEntry = entry && (state === 'succeeded' || state === 'completed');
+  const received = completedEntry ? entryReceipt(input, trace?.outputs) : '';
+  const forwarded=completedEntry&&present(input)&&present(trace?.outputs)&&
+    (sameContent(input,trace?.outputs)||(Object.keys(trace?.outputs as Json).length===1&&present((input as Json).inputs)&&sameContent((input as Json).inputs,(trace?.outputs as Json).inputs)));
   const condition = node.type === 'if_else' && (trace?.inputs as Json)?.conditions;
   const fieldRef = node.inputs?.conditions?.[0]?.left?.['$ref'];
   const prop = typeof fieldRef === 'string' && fieldRef.startsWith('inputs.') ? fieldRef.substring(7) : '';
@@ -91,7 +95,9 @@ export default function RunStep({step, run, steps, select, enter, close, loading
               {reason.status === 'truncated' && <small>摘要只保留了部分内容。</small>}</section>
               : usesModel && <section><h3>思考摘要</h3><p className={styles.muted}>{state === 'running'
                 ? '处理还在进行中。' : '这次没有可公开展示的思考摘要。'}</p></section>}
-            {!(node.type === 'if_else' && note && typeof (trace.outputs as Json)?.result === 'boolean' && Object.keys(trace.outputs as Json).length===1) && <section><h3>处理结果</h3><RunValues value={trace.outputs}
+            {received || forwarded ? <section><h3>处理结果</h3><p>{received || '已将收到的内容交给下一步。'}</p>
+              <details className={styles.raw}><summary>查看传递的完整内容</summary><RunValues value={trace.outputs}/></details>
+            </section>:!(node.type === 'if_else' && note && typeof (trace.outputs as Json)?.result === 'boolean' && Object.keys(trace.outputs as Json).length===1) && <section><h3>处理结果</h3><RunValues value={trace.outputs}
               empty={state === 'running' ? '正在处理，请稍候。' : state === 'waiting_approval' ? '审核完成后才能继续。' : '这一步没有单独记录结果。'}/></section>}
             {present(trace.sources) && <section><h3>参考资料</h3><RunValues value={trace.sources}/></section>}
           </> : null}

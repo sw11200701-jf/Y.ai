@@ -1,4 +1,5 @@
 'use client';
+import {useDraftDialog} from './form-guide';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Input,Modal,Select,Space,Table,Tag} from 'antd';
 import {currentIdentityEpoch,type Json} from '@/lib/api';
@@ -24,6 +25,7 @@ export default function PluginCurlImport(props:Props){
  useEffect(()=>{clearSensitive();busyRef.current='';setBusy('');setNames(blankNames());setConnectionMode(props.target?.connection_id||props.preferredConnectionId?'existing':'new');setConnectionId(props.target?.connection_id||props.preferredConnectionId);},[props.open,props.target?.id,props.target?.revision,props.preferredConnectionId]);
  const matches=preview?matchingCurlConnections(preview,props.connections):[];
  const current=(ticket:number,epoch:number)=>mounted.current&&latest.current.open&&ticket===serial.current&&epoch===currentIdentityEpoch();
+ const form=useDraftDialog(props.open,!!busy,'接口导入',()=>close(unknownCreation),()=>!unknownCreation&&!!(command||sample||preview));
  function close(refresh=false){if(busyRef.current==='confirm')return;clearSensitive();latest.current.onClose(refresh);}
  function changeCommand(value:string){serial.current++;previewAbort.current?.abort();setCommand(value);setSample('');setSampleNotice('');setPreview(undefined);setOutputFields([]);setEmptyOutput(false);setImportCredentials(false);setError('');setReference('');setUnknownCreation(false);busyRef.current='';setBusy('');}
  function report(failure:unknown){const value=failure as {safeCurlImport?:boolean;message?:string;code?:string;request_id?:string};setError(value.safeCurlImport===true?value.message||'操作未完成，请重新核对配置。':'操作未完成，请重新核对配置。');setReference(value.safeCurlImport===true?[value.code,value.request_id].filter(Boolean).join(' · '):'');}
@@ -43,10 +45,10 @@ export default function PluginCurlImport(props:Props){
   setError('');setReference('');
   const idPattern=/^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
   if(!idPattern.test(names.endpoint_id)||!idPattern.test(names.tool_id)||[names.endpoint_name,names.tool_name,names.tool_description,props.target?'existing':names.plugin_name,connectionMode==='new'?names.create_connection_name:'existing'].some(value=>!value.trim())){setError('请补全服务、插件、接口与工具名称及工具说明；标识需以字母开头。');return;}
-  if(connectionMode==='existing'&&!matches.some(item=>item.id===connectionId)){setError('请选择同地址、路径与认证匹配的可用服务；已有插件不能隐式改绑服务。');return;}
+  if(connectionMode==='existing'&&!matches.some(item=>item.id===connectionId)){setError('请核对地址、路径和登录方式，选择与命令匹配的服务连接。；请选择这个插件原来使用的服务连接。要更换服务，请先打开插件设置。');return;}
   if(connectionMode==='new'&&preview.credentials_required&&!importCredentials){setError('命令含认证。请明确选择安全保存到新服务，或复用已经配置认证的服务。');return;}
   if(!outputFields.length&&!emptyOutput){setError('请补充输出字段，或明确确认此接口没有输出字段。');return;}
-  try{validateFields(outputFields);}catch{setError('输出字段不完整，请检查字段名、类型与嵌套结构。');return;}
+  try{validateFields(outputFields);}catch{setError('请补全返回的字段名称和类型。对象或列表还需要填写其中的内容。');return;}
   const selection:CurlSelection={expected_preview_fingerprint:preview.fingerprint,...(connectionMode==='existing'?{connection_id:connectionId}:{create_connection_name:names.create_connection_name.trim()}),...(props.target?{plugin_id:props.target.id,expected_plugin_revision:props.target.revision}:{plugin_name:names.plugin_name.trim()}),endpoint_id:names.endpoint_id,endpoint_name:names.endpoint_name.trim(),tool_id:names.tool_id,tool_name:names.tool_name.trim(),tool_description:names.tool_description.trim(),output_fields:outputFields,import_credentials:connectionMode==='new'&&preview.credentials_required&&importCredentials};
   const ticket=++serial.current,epoch=currentIdentityEpoch();busyRef.current='confirm';setBusy('confirm');
   try{const result=await pluginCurlClient.confirm(command,selection);if(!current(ticket,epoch))return;clearSensitive();busyRef.current='';setBusy('');latest.current.onClose();latest.current.onCreated(result);}
@@ -54,7 +56,7 @@ export default function PluginCurlImport(props:Props){
   finally{if(current(ticket,epoch)){busyRef.current='';setBusy('');}}
  }
  const field=(key:keyof ReturnType<typeof blankNames>,label:string,maxLength=100)=><label className={styles.field}>{label}<Input aria-label={label} maxLength={maxLength} disabled={!!busy} value={names[key]} onChange={e=>setNames(value=>({...value,[key]:e.target.value}))}/></label>;
- return <Modal title={props.target?`从 cURL 添加接口 · ${props.target.name}`:'从 cURL 导入插件'} open={props.open} width="min(1080px, calc(100vw - 24px))" maskClosable={false} destroyOnHidden onCancel={()=>close()} footer={<Space><Button disabled={busy==='confirm'} onClick={()=>close(unknownCreation)}>{unknownCreation?'关闭并刷新列表核对':'取消'}</Button><Button type="primary" disabled={!preview?.can_confirm||unknownCreation||!!busy} loading={busy==='confirm'} onClick={()=>void confirm()}>确认创建草稿</Button></Space>}>
+ return <Modal title={props.target?`从 cURL 添加接口 · ${props.target.name}`:'从 cURL 导入插件'} open={props.open} width="min(1080px, calc(100vw - 24px))" maskClosable={false} destroyOnHidden onCancel={form.close} footer={<Space><Button disabled={busy==='confirm'} onClick={form.close}>{unknownCreation?'关闭并刷新列表核对':'取消'}</Button><Button type="primary" disabled={!preview?.can_confirm||unknownCreation||!!busy} loading={busy==='confirm'} onClick={()=>void confirm()}>确认创建草稿</Button></Space>}>
   <p className="subtle">只解析命令与创建草稿，不会发送接口请求。支持原样粘贴多行命令；认证内容始终遮盖，关闭或账号变化后清空。</p>
   <label className={styles.field}>粘贴 cURL 命令<Input.Password aria-label="cURL 命令（遮盖）" value={command} visibilityToggle={false} autoComplete="off" spellCheck={false} disabled={busy==='confirm'||unknownCreation} onPaste={e=>{e.preventDefault();changeCommand(e.clipboardData.getData('text/plain'));}} onChange={e=>changeCommand(e.target.value)}/></label>
   <Space className={styles.commandActions}><Button disabled={!command||!!busy||unknownCreation} loading={busy==='preview'} onClick={()=>void parse()}>解析预览</Button><Button disabled={!!busy||unknownCreation} onClick={()=>changeCommand('')}>清空命令</Button></Space>

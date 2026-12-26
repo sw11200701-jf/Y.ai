@@ -48,11 +48,14 @@ async function ensureCsrf() {
 }
 export async function request<T = Json>(path: string, init?: RequestInit, consume?: (response: Response) => Promise<T>): Promise<T> {
   const epoch = identityEpoch; const controller = new AbortController(); pending.add(controller);
+  const write=['POST','PUT','PATCH','DELETE'].includes((init?.method||'GET').toUpperCase());
+  let sent=false;
   try {
   const headers = new Headers(init?.headers);
   if (!(init?.body instanceof FormData) && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes((init?.method || 'GET').toUpperCase())) headers.set('X-CSRF-Token', await ensureCsrf());
+  if(write)headers.set('X-CSRF-Token', await ensureCsrf());
   if (epoch !== identityEpoch) throw new DOMException('身份已变化', 'AbortError');
+  sent=true;
   const response = await fetch(`${API}${path}`, { cache: 'no-store', credentials: 'same-origin', ...init, signal: init?.signal ? AbortSignal.any([init.signal, controller.signal]) : controller.signal, headers });
   if(response.ok && consume){
     const result = await consume(response);
@@ -60,14 +63,23 @@ export async function request<T = Json>(path: string, init?: RequestInit, consum
     return result;
   }
   const contentType = response.headers.get('content-type') || '';
-  const body = contentType.includes('json') ? await response.json() : null;
+  let body;
+  try{body=contentType.includes('json')?await response.json():null;}
+  catch(error){if(response.ok)throw error;}
   if (epoch !== identityEpoch) throw new DOMException('身份已变化', 'AbortError');
   if (response.status === 403 && /CSRF/i.test(body?.error?.code || '')) csrfToken = undefined;
   if (response.status === 401 && !path.startsWith('/auth/')) { clearIdentityState(); window.dispatchEvent(new Event('zhangpu:session-expired')); }
   if(response.status===403&&body?.error?.code==='PASSWORD_CHANGE_REQUIRED')window.dispatchEvent(new Event('zhangpu:permissions-changed'));
   if(!response.ok)accessDenied(path,response.status,body?.error?.code,body?.request_id);
-  if (!response.ok) { const details=body?.error?.details||body?.detail;const failure={status:response.status,message:body?.error?.message,code:body?.error?.code,details,request_id:body?.request_id||response.headers.get('X-Request-ID')};throw Object.assign(new Error(formatError(failure).message),{status:failure.status,code:failure.code,details,request_id:failure.request_id}); }
+  if (!response.ok) { const details=body?.error?.details||body?.detail;const writeUnconfirmed=write&&(response.status>=500||[408,425].includes(response.status))&&!body?.error?.code;
+    const failure={writeUnconfirmed,status:response.status,message:body?.error?.message,code:body?.error?.code,details,request_id:body?.request_id||response.headers.get('X-Request-ID')};throw Object.assign(new Error(formatError(failure).message),{writeUnconfirmed,status:failure.status,code:failure.code,details,request_id:failure.request_id}); }
   return body as T;
+  } catch(error){
+    if(sent&&write&&epoch===identityEpoch&&error instanceof Error&&['TypeError','TimeoutError','SyntaxError'].includes(error.name)){
+      // Keep the original exception type so existing callers still withhold automatic retries.
+      Object.assign(error,{writeUnconfirmed:true});
+    }
+    throw error;
   } finally { pending.delete(controller); }
 }
 export const send = <T = Json>(path: string, body?: unknown, method = 'POST') => request<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -124,4 +136,3 @@ export function decimal(value: unknown): string {
 export function time(value?: string) { return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'; }
 // Decimal-point shift is display formatting only; all ratios are calculated by the API.
 export function ratioText(value: unknown): string { if (value === null || value === undefined) return '—'; const s = String(value); if (!/^-?\d+(\.\d+)?$/.test(s)) return s; const negative = s.startsWith('-'); const [whole, fraction = ''] = s.replace('-', '').split('.'); const digits = whole + fraction.padEnd(2, '0'); const point = whole.length + 2; const left = digits.slice(0, point).replace(/^0+(?=\d)/, ''); const right = digits.slice(point).replace(/0+$/, ''); return `${negative ? '-' : ''}${left}${right ? '.' + right : ''}%`; }
-

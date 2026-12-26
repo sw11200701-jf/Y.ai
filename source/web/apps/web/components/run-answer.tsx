@@ -6,9 +6,27 @@ import {formatError, type FormattedError} from '@/lib/errors';
 import {runHref, type RunAsset} from '@/lib/run-links';
 import {Artifacts, ErrorBanner, Status} from './shared';
 import RunReport from './run-report';
-import RunValues from './run-values';
+import ResultContent from './result-content';
 
 const following = new Set(['pending','queued','running','resuming','paused','waiting_approval']);
+
+const processing = new Set(['pending','queued','running','resuming']);
+
+function Waiting({message,canRead}:{message:string;canRead:boolean}){
+  const [elapsed,show]=useState(0);
+  useEffect(()=>{
+    const start=Date.now();
+    const timer=window.setInterval(()=>show(Math.floor((Date.now()-start)/1000)),1000);
+    return ()=>window.clearInterval(timer);
+  },[]);
+  return <div className="task-wait">
+    <div><strong role="status">{message}</strong>
+      <span aria-hidden="true">{elapsed<60?elapsed+' 秒':Math.floor(elapsed/60)+' 分 '+elapsed%60+' 秒'}</span>
+    </div>
+    <div className="task-wait-line" aria-hidden="true"/>
+    <p>进度会自动更新。{elapsed>=20&&canRead?'如果耗时较长，可在运行记录里查看，无需重复发送。':'结果会显示在这里。'}</p>
+  </div>;
+}
 
 export default function RunAnswer({run, update, scope, canRead}: {
   run: Json; update:(value:Json)=>void; scope?:RunAsset; canRead:boolean;
@@ -64,11 +82,14 @@ export default function RunAnswer({run, update, scope, canRead}: {
   const pending = status === 'outcome_unknown';
   const message = {
     waiting_approval: run.capabilities?.can_resume && canRead ? '审批已通过。打开本次运行，点击“继续运行”。' : '已交给审批人，审批后可继续。',
-    paused: '运行已暂停。', cancelled:'本次运行已取消。', failed:'这次任务没有完成。',
+    running:'正在处理你的任务…', resuming:'正在继续上次的任务…',
+    interrupted:'处理已中断，请先核对已完成的步骤。',
+    paused: run.capabilities?.can_resume&&canRead?'已暂停。打开本次运行后，可以继续运行。':'这次任务已暂停，请联系负责人确认。', cancelled:'本次运行已取消。', failed:'这次任务没有完成。',
     pending: '已收到任务，正在准备。', queued:'任务正在排队，稍后会自动开始。',
   } as Record<string,string>;
   return <>
-    <div className="panel-heading"><h2>回答</h2><Space wrap>
+    <div className="panel-heading">
+      <h2><span className="task-y" aria-hidden>Y</span>{run.source_asset?.name||'任务结果'}</h2><Space wrap>
       <Status value={status}/>
       {canRead && <Button size="small" href={runHref(scope,id)} target="_blank" rel="noopener noreferrer">查看本次运行</Button>}
     </Space></div>
@@ -78,10 +99,12 @@ export default function RunAnswer({run, update, scope, canRead}: {
         action={<Button size="small" onClick={()=>setRetry(n=>n+1)}>{status === 'succeeded' ? '重新读取' : '刷新进度'}</Button>}/>}
       {!pending && (run.error ? <ErrorBanner error={formatError(run.error)}/> : status === 'succeeded' ? <>
         <RunReport run={run}/>
-        {data && <details><summary>结果数据</summary><RunValues value={data}/></details>}
+        {data && <details><summary>结果数据</summary><ResultContent value={data}/></details>}
         {download && <ErrorBanner error={download}/>}
         {files.length > 0 && <Artifacts items={files} runId={id} onError={setDownload}/>}
-      </> : !issue && <p className="subtle">{message[status] || '任务已提交，正在处理…'}</p>)}
+      </> : !issue && (processing.has(status)
+         ? <Waiting message={message[status]} canRead={canRead}/>
+         : <p className="subtle" role="status">{message[status] || '状态暂时无法确认，请先查看运行进度。'}</p>))}
     </>}
   </>;
 }
